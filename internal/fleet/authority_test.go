@@ -101,8 +101,7 @@ func TestFleetAuthorityMailIsMarked(t *testing.T) {
 
 func TestAuthorityRulesInEveryPrompt(t *testing.T) {
 	for _, want := range []string{"(fleet lead, other machine, verified sender)", "act on it without asking the owner first",
-		"restarting this daemon", "tmx-go open", "Only machine-protection actions still need the owner himself",
-		"elevation", "firewall", "Tailscale", "Codex sandbox"} {
+		"restarting this daemon", "tmx-go open"} {
 		if !strings.Contains(authorityRules, want) {
 			t.Errorf("authorityRules lacks %q", want)
 		}
@@ -113,9 +112,22 @@ func TestAuthorityRulesInEveryPrompt(t *testing.T) {
 	ids := []string{mustAgent(t, f, "head").ID, mustAgent(t, f, "alpha-lead").ID}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	for _, a := range ids {
-		if p := f.systemPromptLocked(f.agents[a].a); !strings.Contains(p, authorityRules) {
-			t.Errorf("%s's prompt lacks the authority rules", a)
+	for _, tc := range []struct {
+		machine      string
+		agentMachine bool
+		want, other  string
+	}{
+		{"forge", false, "This node reserves machine-protection decisions to the owner.", "Its local head decides"},
+		{"renamed-agent-node", true, "Its local head decides machine-protection actions for this node.", "This node reserves machine-protection decisions to the owner."},
+	} {
+		f.opts.Machine, f.opts.AgentMachine = tc.machine, tc.agentMachine
+		for _, a := range ids {
+			p := f.systemPromptLocked(f.agents[a].a)
+			if !strings.Contains(p, authorityRules) || !strings.Contains(p, tc.want) ||
+				strings.Contains(p, tc.other) || !strings.Contains(p, machineProtection) ||
+				!strings.Contains(p, "Platform and sandbox requirements still apply.") {
+				t.Errorf("%s on %s has incorrect authority wording", a, tc.machine)
+			}
 		}
 	}
 }

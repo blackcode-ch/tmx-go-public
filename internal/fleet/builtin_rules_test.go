@@ -222,7 +222,7 @@ func TestBuiltInRulesPreservedWithNearCapProfile(t *testing.T) {
 			if !strings.Contains(prompt, "read them first") || !strings.Contains(prompt, filepath.Base(path)) {
 				t.Fatal("inline instructions lack the full-file pointer")
 			}
-			for _, body := range []string{profile.Instructions, worksFirstRules, calibrationRules, mailRules, authorityRules} {
+			for _, body := range []string{profile.Instructions, worksFirstRules, calibrationRules, mailRules, authorityRules, machineProtectionRules(false)} {
 				if !strings.Contains(string(full), body) {
 					t.Fatal("full instructions file lost content")
 				}

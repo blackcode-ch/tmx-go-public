@@ -107,7 +107,8 @@ func (f *Fleet) fullSystemPromptLocked(a model.Agent, forceFull bool) string {
 	}
 	b.WriteString("\n" + mailRules)
 	b.WriteString("\n" + authorityRules) // authority.go
-	if f.hasTeammates() {                // authority.go: only when the owner marked teammates
+	b.WriteString("\n" + machineProtectionRules(f.opts.AgentMachine))
+	if f.hasTeammates() { // authority.go: only when the owner marked teammates
 		b.WriteString("\n" + teammateRules)
 	}
 	if a.Level == model.LevelHead {

@@ -45,6 +45,7 @@ func TestLoadDefaultsAndSave(t *testing.T) {
 	}
 	c.Workspace = "~/elsewhere"
 	c.Port = 9999
+	c.AgentMachine = true
 	if err := Save(p, c); err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +54,7 @@ func TestLoadDefaultsAndSave(t *testing.T) {
 		t.Fatal(err)
 	}
 	home, _ := os.UserHomeDir()
-	if c2.Port != 9999 || c2.Workspace != filepath.Join(home, "elsewhere") {
+	if c2.Port != 9999 || c2.Workspace != filepath.Join(home, "elsewhere") || !c2.AgentMachine {
 		t.Fatalf("reload: %+v", c2)
 	}
 	if got := c2.EffectivePolicy(); got.Levels["head"].Model != "claude-opus-5-5" {

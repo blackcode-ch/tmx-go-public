@@ -111,7 +111,7 @@ func TestTeammateRulesCases(t *testing.T) {
 		{"credentials or secrets", "credentials, tokens, keys or secrets"},
 		{"publishing or sending outward as the owner", "publishing or sending anything outward as the owner"},
 		{"client or patient data", "client or patient data"},
-		{"machine protection", "anything touching this machine's protection (" + machineProtection + ")"},
+		{"machine protection", "follow the machine-protection authority stated for this node"},
 		{"the owner's access", "the owner's access (sign-in, PIN, passkeys, firewall, Tailscale)"},
 		{"work outside the shared project", "anything outside the shared project"},
 		{"the teammate's own agent", `"agent of teammate <name>, project <Y>" is that person's own agent writing: the same scope, the same limits`},
