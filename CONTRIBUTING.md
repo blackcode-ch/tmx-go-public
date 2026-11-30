@@ -80,3 +80,116 @@ Local commands must never pollute or conflict with an existing user's local daem
 3. Open a Pull Request targeting `main`.
 4. Tests run on GitHub-hosted runners (`ubuntu-latest`, `windows-latest`, `macos-15`) per [`.github/workflows/ci.yml`](.github/workflows/ci.yml). Maintainers approve public CI runs for first-time contributors.
 5. Release binaries in public CI are built unsigned via [`cmd/public-release/main.go`](cmd/public-release/main.go). Signed releases use detached signatures generated outside the public CI pipeline.
+# Contributing to tmx-go
+
+Thank you for your interest in contributing to `tmx-go`! This repository is a scrubbed public snapshot.
+
+## Getting Started
+
+1. **Fork and Clone:**
+   Fork the public repository (`blackcode-ch/tmx-go-public`) on GitHub, then clone your fork locally.
+2. **Branching:**
+   Create a new feature or fix branch from `main`.
+3. **Pull Requests:**
+   Open your pull request directly against public `main`.
+
+## Prerequisites and Toolchain
+
+This repository uses:
+- **Go**: Version specified in `go.mod` (e.g., Go 1.26.x).
+- **Node.js**: Version 24 (as defined in the checked-in GitHub Actions workflow and setup files).
+- **pnpm**: Version 12.14.0 (for UI dependencies and scripts).
+
+Note: Headless Go builds and tests do not require desktop UI prerequisites, whereas building desktop artifacts or running UI tests requires Node.js and pnpm.
+
+## Build and Test Instructions
+
+All commands must be run from a clean checkout. For any tests or builds requiring state, use throwaway local directories (e.g., temporary directories) rather than modifying your real user state.
+
+### 1. Headless Build
+
+To build the Go binaries locally (using throwaway output directories):
+```bash
+go run ./cmd/public-release -mode build -tag fleet-v0.1.0-rc1 -dir release-dist
+```
+
+### 2. Focused Go Test
+
+To run a specific Go test package or focused test case (for example, testing harness detection with temporary state):
+```bash
+go test -v ./internal/harness/... -run TestClaudeTrustNavigatesToYes
+```
+
+### 3. UI Tests and Scripts
+
+To install UI dependencies and build or test the UI frontend:
+```bash
+pnpm --dir ui install --frozen-lockfile
+pnpm --dir ui build
+```
+
+## Public CI and Contributions
+
+- **GitHub-Hosted Runners:** Public CI runs entirely on GitHub-hosted runners (such as `ubuntu-latest`).
+- **First-Time Contributors:** If you are contributing for the first time, a maintainer may need to approve your workflow run before CI executes.
+- **Releases:** Public release workflows (`.github/workflows/release.yml`) are manually dispatched to build unsigned artifacts and verify manifests. Contributors do not need code-signing secrets.
+# Contributing to tmx-go
+
+Thank you for your interest in contributing to `tmx-go`! This repository is a scrubbed public snapshot.
+
+## Getting Started
+
+1. **Fork and Clone:**
+   Fork the public repository ([blackcode-ch/tmx-go-public](https://github.com/blackcode-ch/tmx-go-public)) on GitHub, then clone your fork locally.
+2. **Branching:**
+   Create a new feature or fix branch from `main`.
+3. **Pull Requests:**
+   Open your pull request directly against public `main`. Do not promise private access or describe an unverified private integration process.
+
+## Prerequisites and Toolchain
+
+This repository uses:
+- **Go**: Version specified in `go.mod` (Go 1.26.0 or later, toolchain `go1.26.6`).
+- **Node.js**: Node 24 (`v24.x`) as defined in the checked-in GitHub Actions setup action ([`.github/actions/setup/action.yml`](.github/actions/setup/action.yml)).
+- **pnpm**: Version 12.14.0 (for UI dependencies and scripts).
+
+**Prerequisite Distinction:** Headless Go builds and unit tests require only Go and do not need desktop C libraries or Wails prerequisites. Building desktop app artifacts or running frontend UI tests requires Node.js, pnpm, and platform GUI dependencies (such as WebKitGTK on Linux).
+
+## Build, Test, and Verification Commands
+
+All commands must be run from a clean public checkout. For any command that needs a daemon or state, always use throwaway state to avoid modifying an existing user's state:
+
+```sh
+export TMXG_HOME="$(mktemp -d)"
+export TMXG_PORT=0
+```
+
+### 1. Headless Build
+
+To build the Go binaries locally:
+```bash
+go run ./cmd/public-release -mode build -tag fleet-v1.0.1 -dir release-dist
+```
+
+### 2. Focused Go Test
+
+To run focused Go package tests:
+```bash
+go test -count=1 ./internal/api
+go test -count=1 ./internal/runner/host
+```
+
+### 3. UI Tests and Build
+
+To install UI dependencies, run UI tests, and build the frontend bundle:
+```bash
+pnpm --dir ui install --frozen-lockfile
+pnpm --dir ui test test/*.test.mjs
+pnpm --dir ui build
+```
+
+## Public CI and Contributions
+
+- **GitHub-Hosted Runners:** Public CI runs entirely on GitHub-hosted runners (such as `ubuntu-latest`).
+- **First-Time Contributors:** If you are contributing for the first time, a maintainer may need to approve your workflow run before CI executes.
+- **Releases:** Public release workflows (`.github/workflows/release.yml`) are manually dispatched to build unsigned build artifacts and verify manifests. Contributors do not need code-signing secrets. Reviewed, signed official releases are separate.

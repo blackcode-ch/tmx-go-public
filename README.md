@@ -19,9 +19,6 @@ Use the [Windows, macOS and Linux installation guide](docs/INSTALL.md) for
 signed public headless releases. It includes checksum and signature verification
 before running the downloaded binary.
 
-For phone access through a configured trusted HTTPS address, see
-[phone pairing and owner approvals](docs/PHONE-PAIRING.md).
-
 ## Build from source
 
 This repository is a scrubbed public snapshot of Tiamatrix (`tmx`). It can be built and tested
