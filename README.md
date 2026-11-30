@@ -15,6 +15,8 @@ Companion, and a Board: the head's conversation as strings of cards, one string 
 
 ## Install
 
+**Bounty Alert:** We are currently running a [real-world Windows installation test (Issue #18)](https://github.com/blackcode-ch/tmx-go-public/issues/18) with a USD 40 prize for the first complete report.
+
 Use the [Windows, macOS and Linux installation guide](docs/INSTALL.md) for
 signed public headless releases. It includes checksum and signature verification
 before running the downloaded binary.
