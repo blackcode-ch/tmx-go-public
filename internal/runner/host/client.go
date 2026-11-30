@@ -162,12 +162,8 @@ func Stop(dir string) (gone bool, err error) {
 	if err := killProgram(in); err != nil && childOfHost(in) {
 		return false, fmt.Errorf("the agent's program could not be ended: %w", err)
 	}
-	if err := killHost(in); err != nil {
-		// A failed kill on Windows can race the completion of an earlier termination.
-		// Observe only the recorded identity, and retain the state unless it is gone.
-		if !waitHostGone(in, 2*time.Second, 25*time.Millisecond, time.Now, time.Sleep) {
-			return false, err
-		}
+	if err := stopHost(in, killHost, 2*time.Second, 25*time.Millisecond, time.Now, time.Sleep); err != nil {
+		return false, err
 	}
 	_ = os.Remove(filepath.Join(dir, infoFile))
 	_ = os.Remove(filepath.Join(dir, stateFile))
@@ -191,6 +187,50 @@ func waitHostGone(in info, timeout, interval time.Duration, now func() time.Time
 		} else {
 			sleep(interval)
 		}
+	}
+}
+
+// stopHost ends the recorded host within a bounded deadline.
+//
+// Two Windows facts drive it:
+//   - a successful TerminateProcess is asynchronous: the process can linger in the process
+//     table for a moment, so the stop must wait for it to disappear before clearing state;
+//   - a failed kill can race the completion of an earlier termination ("Access is denied"
+//     while the process is already exiting), so the kill is retried while the recorded
+//     identity is still alive instead of being reported as a failure at once.
+//
+// Unknown liveness or a host still alive at the deadline is an error, so the caller keeps
+// the recorded state and a second host cannot start beside it.
+func stopHost(in info, kill func(info) error, timeout, interval time.Duration,
+	now func() time.Time, sleep func(time.Duration)) error {
+	deadline := now().Add(timeout)
+	var lastErr error
+	for {
+		lastErr = kill(in)
+		if lastErr == nil {
+			// The kill was accepted; wait for the process to leave the process table.
+			if waitHostGone(in, deadline.Sub(now()), interval, now, sleep) {
+				return nil
+			}
+			return fmt.Errorf("the host did not exit within %s", timeout)
+		}
+		// The kill failed: it may have raced an exit that already completed.
+		switch alive(in) {
+		case hostGone:
+			return nil
+		case hostUnknown:
+			return lastErr
+		}
+		// Still alive: retry the kill while time remains.
+		remaining := deadline.Sub(now())
+		if remaining <= 0 {
+			return lastErr
+		}
+		wait := 4 * interval
+		if wait > remaining {
+			wait = remaining
+		}
+		sleep(wait)
 	}
 }
 
