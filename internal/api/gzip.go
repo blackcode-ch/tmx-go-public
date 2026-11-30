@@ -25,9 +25,50 @@ func gzipped(h http.HandlerFunc) http.HandlerFunc {
 			h(w, r)
 			return
 		}
-		gw := &gzipWriter{ResponseWriter: w}
+		gw := &gzipWriter{ResponseWriter: w, header: w.Header()}
 		defer gw.close()
 		h(gw, r)
+	}
+}
+
+// gzipWriter compresses the body unless the response has none (204, 304) or is already encoded.
+type gzipWriter struct {
+	http.ResponseWriter
+	header http.Header
+	zw     *gzip.Writer
+	headed bool
+}
+
+func (g *gzipWriter) Header() http.Header {
+	return g.header
+}
+
+func (g *gzipWriter) WriteHeader(code int) {
+	if g.headed {
+		return
+	}
+	g.headed = true
+	if code != http.StatusNoContent && code != http.StatusNotModified && g.header.Get("Content-Encoding") == "" {
+		g.header.Set("Content-Encoding", "gzip")
+		g.header.Del("Content-Length")
+		g.zw = gzip.NewWriter(g.ResponseWriter)
+	}
+	g.ResponseWriter.WriteHeader(code)
+}
+
+func (g *gzipWriter) Write(b []byte) (int, error) {
+	if !g.headed {
+		g.WriteHeader(http.StatusOK)
+	}
+	if g.zw != nil {
+		return g.zw.Write(b)
+	}
+	return g.ResponseWriter.Write(b)
+}
+
+func (g *gzipWriter) close() {
+	if g.zw != nil {
+		_ = g.zw.Close()
 	}
 }
 
