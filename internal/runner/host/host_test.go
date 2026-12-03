@@ -16,6 +16,7 @@ import (
 
 	"github.com/blackcode-ch/tmx-go/internal/hiddenexec"
 	"github.com/blackcode-ch/tmx-go/internal/runner/host/hosttest"
+	"github.com/blackcode-ch/tmx-go/internal/sysinfo"
 )
 
 // The test binary is also `tmx host [--launch] DIR` and the program a host runs (TMXG_FAKE_PROG):
@@ -510,19 +511,6 @@ func writeInfo(t *testing.T) string {
 	return dir
 }
 
-// The host kill failed and the re-check is unsure: not reported ended, host.json kept (else a
-// second copy could start while the host runs). o5, #249.
-func TestStopFailedKillUnsureKeepsTheHost(t *testing.T) {
-	dir := writeInfo(t)
-	stubStop(t, []liveness{hostAlive, hostUnknown}, nil, errors.New("access denied"), false)
-	if _, err := Stop(dir); err == nil {
-		t.Fatal("reported stopped")
-	}
-	if _, err := os.Stat(filepath.Join(dir, infoFile)); err != nil {
-		t.Fatalf("host.json removed: %v", err)
-	}
-}
-
 // The program's tree could not be ended and it still runs under its host: the host is not
 // killed (that would orphan the program), and the stop says so. o5, #249.
 func TestStopNeverOrphansTheProgram(t *testing.T) {
@@ -548,29 +536,118 @@ func TestStopEndsTheHostWhenTheProgramIsGone(t *testing.T) {
 	}
 }
 
-func TestWaitHostGoneBounded(t *testing.T) {
+func TestRecordedHostLiveness(t *testing.T) {
+	in := info{PID: 42, Start: 11, Image: "tmx-host-x"}
 	for _, tc := range []struct {
-		name    string
-		answers []liveness
-		want    bool
+		name string
+		proc sysinfo.Proc
+		want liveness
 	}{
-		{"delayed exit", []liveness{hostAlive, hostAlive, hostGone}, true},
-		{"persistent failure", []liveness{hostAlive}, false},
-		{"unknown liveness", []liveness{hostUnknown}, false},
+		{"matching identity", sysinfo.Proc{PID: 42, Start: 11, Name: "tmx-host-x"}, hostAlive},
+		{"unreadable creation time", sysinfo.Proc{PID: 42, Name: "tmx-host-x"}, hostUnknown},
+		{"unreadable image", sysinfo.Proc{PID: 42, Start: 11}, hostUnknown},
+		{"reused PID with same image", sysinfo.Proc{PID: 42, Start: 12, Name: "tmx-host-x"}, hostGone},
+		{"different image", sysinfo.Proc{PID: 42, Name: "other"}, hostGone},
+		{"PID absent", sysinfo.Proc{PID: 43, Start: 11, Name: "tmx-host-x"}, hostGone},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			old := alive
-			t.Cleanup(func() { alive = old })
-			n := 0
-			alive = func(info) liveness { v := tc.answers[min(n, len(tc.answers)-1)]; n++; return v }
-			clock := time.Unix(0, 0)
-			now := func() time.Time { return clock }
-			sleep := func(d time.Duration) { clock = clock.Add(d) }
-			if got := waitHostGone(info{}, 2*time.Second, 25*time.Millisecond, now, sleep); got != tc.want {
+			if got := recordedLiveness(in, []sysinfo.Proc{tc.proc}); got != tc.want {
 				t.Fatalf("got %v, want %v", got, tc.want)
 			}
-			if elapsed := clock.Sub(time.Unix(0, 0)); elapsed > 2*time.Second {
-				t.Fatalf("exceeded deadline: %v", elapsed)
+		})
+	}
+}
+
+func TestStopWaitsForVerifiedExit(t *testing.T) {
+	denied := errors.New("access denied")
+	type observation struct {
+		at    time.Duration
+		state liveness
+	}
+	for _, tc := range []struct {
+		name         string
+		observations []observation
+		killErrors   []error
+		wantErr      error
+		wantAttempts int
+		wantElapsed  time.Duration
+	}{
+		{"delayed exit after failure", []observation{{0, hostAlive}, {50 * time.Millisecond, hostGone}},
+			[]error{denied}, nil, 1, 50 * time.Millisecond},
+		{"retry after identity is readable again", []observation{{0, hostUnknown}, {125 * time.Millisecond, hostAlive}, {175 * time.Millisecond, hostGone}},
+			[]error{denied, nil}, nil, 2, 175 * time.Millisecond},
+		{"persistent permission failure", []observation{{0, hostAlive}},
+			[]error{denied}, denied, 20, 2 * time.Second},
+		{"unknown liveness at the deadline", []observation{{0, hostUnknown}},
+			[]error{denied}, ErrHostUnknown, 1, 2 * time.Second},
+		{"accepted kill with delayed exit", []observation{{0, hostAlive}, {50 * time.Millisecond, hostGone}},
+			[]error{nil}, nil, 1, 50 * time.Millisecond},
+		{"accepted kill without verified exit", []observation{{0, hostAlive}},
+			[]error{nil}, context.DeadlineExceeded, 1, 2 * time.Second},
+		{"accepted kill followed by unreadable identity", []observation{{0, hostUnknown}},
+			[]error{nil}, ErrHostUnknown, 1, 2 * time.Second},
+		{"exit observed on the deadline", []observation{{0, hostAlive}, {2 * time.Second, hostGone}},
+			[]error{denied}, nil, 20, 2 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := writeInfo(t)
+			if err := writeJSON(dir, stateFile, map[string]string{"test": "state"}); err != nil {
+				t.Fatal(err)
+			}
+			stubStop(t, []liveness{hostAlive}, nil, nil, false)
+			start := time.Unix(0, 0)
+			clock := start
+			now := func() time.Time { return clock }
+			sleep := func(d time.Duration) {
+				for _, file := range []string{infoFile, stateFile} {
+					if _, err := os.Stat(filepath.Join(dir, file)); err != nil {
+						t.Fatalf("lost %s while waiting for proof of exit: %v", file, err)
+					}
+				}
+				clock = clock.Add(d)
+			}
+			attempts := 0
+			programEnded := false
+			killProgram = func(info) error { programEnded = true; return nil }
+			alive = func(info) liveness {
+				if attempts == 0 {
+					return hostAlive
+				}
+				state := tc.observations[0].state
+				for _, item := range tc.observations {
+					if clock.Sub(start) >= item.at {
+						state = item.state
+					}
+				}
+				return state
+			}
+			killHost = func(in info) error {
+				if !programEnded || in.PID != 1 || in.Start != 1 || in.Image != "tmx-host-x" {
+					t.Fatalf("kill did not follow the child stop or use the recorded host identity: %+v", in)
+				}
+				if clock.Sub(start) >= 2*time.Second || alive(in) != hostAlive {
+					t.Fatalf("kill at %s without a verified live identity", clock.Sub(start))
+				}
+				err := tc.killErrors[min(attempts, len(tc.killErrors)-1)]
+				attempts++
+				return err
+			}
+
+			if gone, err := stop(dir, now, sleep); gone || !errors.Is(err, tc.wantErr) {
+				t.Fatalf("gone=%v err=%v, want gone=false err=%v", gone, err, tc.wantErr)
+			}
+			if attempts != tc.wantAttempts || clock.Sub(start) != tc.wantElapsed {
+				t.Fatalf("attempts=%d elapsed=%s, want %d after %s", attempts, clock.Sub(start), tc.wantAttempts, tc.wantElapsed)
+			}
+			for _, file := range []string{infoFile, stateFile} {
+				_, err := os.Stat(filepath.Join(dir, file))
+				if tc.wantErr == nil {
+					if !errors.Is(err, os.ErrNotExist) {
+						t.Fatalf("kept %s after exit: %v", file, err)
+					}
+				} else if err != nil {
+					t.Fatalf("lost %s without proof of exit: %v", file, err)
+				}
 			}
 		})
 	}
@@ -584,11 +661,21 @@ func TestSpawnEndsTheEarlierHostFirst(t *testing.T) {
 	defer func() { alive, killHost, killProgram = oldAlive, oldHost, oldProgram }()
 	var ended []string
 	killProgram = func(in info) error { ended = append(ended, "program"); return nil }
-	killHost = func(in info) error { ended = append(ended, "host"); return nil }
+	running := true
+	killHost = func(in info) error {
+		ended = append(ended, "host")
+		running = false
+		return nil
+	}
 	earlier := info{PID: 4242, Start: 7, Image: "tmx-host-x", ChildPID: 4243, Port: 1, Secret: "s"}
 	noExe := filepath.Join(t.TempDir(), "no-such-tmx")
 
-	alive = func(info) liveness { return hostAlive }
+	alive = func(info) liveness {
+		if running {
+			return hostAlive
+		}
+		return hostGone
+	}
 	dir := t.TempDir()
 	if err := writeJSON(dir, infoFile, earlier); err != nil {
 		t.Fatal(err)

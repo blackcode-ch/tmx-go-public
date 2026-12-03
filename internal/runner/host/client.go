@@ -126,13 +126,22 @@ var alive = func(in info) liveness {
 	if err != nil || len(rows) == 0 {
 		return hostUnknown
 	}
+	// A snapshot can list the PID while its creation time is temporarily unreadable.
+	return recordedLiveness(in, rows)
+}
+
+func recordedLiveness(in info, rows []sysinfo.Proc) liveness {
 	for _, p := range rows {
-		if p.PID == in.PID {
-			if p.Start == in.Start && p.Name == in.Image {
-				return hostAlive
-			}
+		if p.PID != in.PID {
+			continue
+		}
+		if (p.Start > 0 && p.Start != in.Start) || (p.Name != "" && p.Name != in.Image) {
 			return hostGone
 		}
+		if p.Start <= 0 || p.Name == "" {
+			return hostUnknown
+		}
+		return hostAlive
 	}
 	return hostGone
 }
@@ -140,9 +149,13 @@ var alive = func(in info) liveness {
 // Stop ends the agent in dir's host without talking to the host: for a host that does not
 // answer (ErrHostUnknown) when the owner stops its agent. It acts only on the identity host.json
 // recorded: the program's tree, anchored to the host (sysinfo), then the host, each only if it
-// is still that process. gone: there was nothing left to end. ErrHostUnknown: whether it runs
-// could not be told (the process list unreadable): nothing was done.
+// is still that process. gone reports that there was nothing left to end. ErrHostUnknown means
+// the host or its exit could not be verified.
 func Stop(dir string) (gone bool, err error) {
+	return stop(dir, time.Now, time.Sleep)
+}
+
+func stop(dir string, now func() time.Time, sleep func(time.Duration)) (gone bool, err error) {
 	var in info
 	if err := readJSON(dir, infoFile, &in); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -162,35 +175,49 @@ func Stop(dir string) (gone bool, err error) {
 	if err := killProgram(in); err != nil && childOfHost(in) {
 		return false, fmt.Errorf("the agent's program could not be ended: %w", err)
 	}
-	if err := killHost(in); err != nil {
-		// A failed kill on Windows can race the completion of an earlier termination.
-		// Observe only the recorded identity, and retain the state unless it is gone.
-		if !waitHostGone(in, 2*time.Second, 25*time.Millisecond, time.Now, time.Sleep) {
-			return false, err
-		}
+	if err := stopHost(in, now, sleep); err != nil {
+		return false, err
 	}
 	_ = os.Remove(filepath.Join(dir, infoFile))
 	_ = os.Remove(filepath.Join(dir, stateFile))
 	return false, nil
 }
 
-// waitHostGone bounds the additional wait and never treats unknown liveness as proof of exit.
-// Injecting time makes deadline and delayed-exit cases deterministic in tests.
-func waitHostGone(in info, timeout, interval time.Duration, now func() time.Time, sleep func(time.Duration)) bool {
+// stopHost waits for the recorded identity to exit, even if the kill was accepted.
+// A failed kill may be retried only while a fresh snapshot still matches that identity.
+func stopHost(in info, now func() time.Time, sleep func(time.Duration)) error {
+	const (
+		timeout       = 2 * time.Second
+		pollInterval  = 25 * time.Millisecond
+		retryInterval = 100 * time.Millisecond
+	)
 	deadline := now().Add(timeout)
+	killErr := killHost(in)
+	retryAt := now().Add(retryInterval)
 	for {
-		if alive(in) == hostGone {
-			return true
+		state := alive(in)
+		if state == hostGone {
+			return nil
 		}
-		remaining := deadline.Sub(now())
-		if remaining <= 0 {
-			return false
+		current := now()
+		if !current.Before(deadline) {
+			if state == hostUnknown {
+				if killErr != nil {
+					return fmt.Errorf("%w: %w", ErrHostUnknown, killErr)
+				}
+				return ErrHostUnknown
+			}
+			if killErr != nil {
+				return killErr
+			}
+			return fmt.Errorf("waiting for the host to exit: %w", context.DeadlineExceeded)
 		}
-		if remaining < interval {
-			sleep(remaining)
-		} else {
-			sleep(interval)
+		if state == hostAlive && killErr != nil && !current.Before(retryAt) {
+			killErr = killHost(in)
+			retryAt = now().Add(retryInterval)
+			continue
 		}
+		sleep(min(pollInterval, deadline.Sub(current)))
 	}
 }
 
