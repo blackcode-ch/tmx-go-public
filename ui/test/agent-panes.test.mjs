@@ -66,7 +66,8 @@ test("the layout is one choice for all agents, remembered on the device", () => 
 test("the agent page lays the panes out side by side with the message box underneath", () => {
   const page = src("pages/agent.tsx");
   assert.match(page, /const wide = useMedia\(`\(min-width: \$\{SPLIT_MIN_WIDTH\}px\)`\);/);
-  assert.match(page, /const split = splitApplies\(\{ classic, wide, layout: panes, chatCapable, harness: agent\?\.harness \}\);/);
+  assert.match(page, /const terminalCapable = agent\?\.harness !== "local";/);
+  assert.match(page, /const split = terminalCapable && splitApplies\(\{ classic, wide, layout: panes, chatCapable, harness: agent\?\.harness \}\);/);
   assert.match(page, /<Conversation agent=\{agent\} composerRef=\{composer\} hideBox \/>/, "the chat pane without its own message box");
   assert.match(page, /data-agent-split/);
   const splitBlock = page.slice(page.indexOf("data-agent-split"));
