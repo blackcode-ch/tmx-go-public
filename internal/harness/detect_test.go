@@ -268,6 +268,19 @@ func TestCodexUsageLimit(t *testing.T) {
 	}
 }
 
+func TestCodexApprovalFooterRequiresAllChoices(t *testing.T) {
+	choices := []string{"› 1. Allow             Run the", "     command once", "  2. Allow for this    Run the", "  3. Test choice three", "  4. Test choice four"}
+	for _, count := range []int{1, 3, len(choices)} {
+		lines := append([]string{"Would you like to run the following command?"}, choices[:count]...)
+		lines = append(lines, "option 1/4 | enter to submit | es")
+		d := classify(t, model.HarnessCodex, lines)
+		complete := count == len(choices)
+		if !d.State.Menu() || d.IncompleteMenu == complete || (len(d.Labels()) == 4) != complete {
+			t.Fatalf("%d rows: unexpected detection %+v", count, d)
+		}
+	}
+}
+
 func TestCodexInputBox(t *testing.T) {
 	p, _ := pats(t, model.HarnessCodex)
 	for _, l := range []string{"  GPT-6-Astra medium · D:\\daai · Review team meeting context", "  gpt-5.1 medium · ~\\Documents\\x", "› Ask Codex to do anything", "›"} {

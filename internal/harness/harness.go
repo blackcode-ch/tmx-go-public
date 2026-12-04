@@ -104,12 +104,13 @@ var registry = []Info{
 		Name: model.HarnessCodex, Label: "Codex", Install: "npm i -g @openai/codex",
 		Modes: []model.Mode{model.ModeChat, model.ModeTerminal}, commands: []string{"codex"},
 		Patterns: &screen.Patterns{
-			Locked:   screen.Rx(`conversation is open in another app`),
-			Trust:    screen.Rx(`Trust this folder\?`),
-			Approval: screen.Rx(`Would you like to (run the following command|make the following edits|grant these permissions)`),
-			Question: screen.Rx(`enter to submit answer|Select an option`),
-			Working:  screen.Rx(`Working.*to interrupt|esc to interrupt|\btab to queue message\b`),
-			Idle:     screen.Rx(`^\s*›(\s|$)|context left|% left`),
+			NumberedOptionFooter: true,
+			Locked:               screen.Rx(`conversation is open in another app`),
+			Trust:                screen.Rx(`Trust this folder\?`),
+			Approval:             screen.Rx(`Would you like to (run the following command|make the following edits|grant these permissions)`),
+			Question:             screen.Rx(`enter to submit answer|Select an option`),
+			Working:              screen.Rx(`Working.*to interrupt|esc to interrupt|\btab to queue message\b`),
+			Idle:                 screen.Rx(`^\s*›(\s|$)|context left|% left`),
 			// The weekly or rolling-window hard limit; Codex keeps its input box below it.
 			UsageLimit: screen.Rx(`hit your usage limit`),
 			// › is also Codex's menu cursor ("› 1. Trust"): a › line that is not an option, or

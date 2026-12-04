@@ -36,11 +36,12 @@ type Choice struct {
 
 // Detection is one reading of the screen.
 type Detection struct {
-	NumericEnter bool // this harness requires digit + Enter, never arrow navigation
-	State        State
-	Prompt       string   // the question or dialog text above a menu; usage_limit: the reset time
-	Choices      []Choice // options, numbered from 1
-	Selected     int      // the highlighted option's N; 0 = none
+	IncompleteMenu bool // the status footer reports choices outside this screen
+	NumericEnter   bool // this harness requires digit + Enter, never arrow navigation
+	State          State
+	Prompt         string   // the question or dialog text above a menu; usage_limit: the reset time
+	Choices        []Choice // options, numbered from 1
+	Selected       int      // the highlighted option's N; 0 = none
 	// Horizontal: the options sit on one row and are selected with left/right
 	// (opencode's permission prompt); otherwise they are a vertical list.
 	Horizontal bool
@@ -57,12 +58,16 @@ func (d Detection) Labels() []string {
 
 // Signature identifies a menu: the same dialog redrawn has the same signature.
 func (d Detection) Signature() string {
+	if d.IncompleteMenu {
+		return string(d.State) + "\x00incomplete\x00" + d.Prompt
+	}
 	return string(d.State) + "\x00" + d.Prompt + "\x00" + strings.Join(d.Labels(), "\x00")
 }
 
 // Patterns are one harness's screen regexes (compiled case-insensitive, multi-line). nil
 // fields never match.
 type Patterns struct {
+	NumberedOptionFooter              bool // Codex reports the selected index and total
 	NumericEnter                      bool
 	FooterAfterRule                   bool // busy text above the last horizontal rule is history
 	Trust, Approval, Question, Locked *regexp.Regexp
@@ -91,6 +96,7 @@ func Rx(expr string) *regexp.Regexp {
 func match(rx *regexp.Regexp, s string) bool { return rx != nil && rx.MatchString(s) }
 
 var (
+	optionFooter   = regexp.MustCompile(`(?im)^\s*option (\d+)/(\d+)\s*\|\s*enter to submit\b`)
 	menuLine       = regexp.MustCompile(`^\s*(?:[│|]\s*)?(?P<cursor>[›❯>➜▶●]\s*)?(?P<num>\d{1,2})[.)]\s+(?P<label>\S.*?)\s*(?:[│|]\s*)?$`)
 	cursorLine     = regexp.MustCompile(`^(?P<indent>\s*)(?P<cursor>[›❯>➜▶])\s+(?P<label>\S.*?)\s*$`)
 	boxMark        = regexp.MustCompile(`^\s*│?\s*[›❯>](\s|$)`)
@@ -283,7 +289,6 @@ func Classify(lines []string, p *Patterns, quiet time.Duration) (result Detectio
 	if p == nil {
 		p = &Patterns{}
 	}
-	defer func() { result.NumericEnter = p.NumericEnter }()
 	tail := lines
 	if len(tail) > 40 {
 		tail = tail[len(tail)-40:]
@@ -296,6 +301,26 @@ func Classify(lines []string, p *Patterns, quiet time.Duration) (result Detectio
 		}
 	}
 	last := func(n int) []string { return filled[max(0, len(filled)-n):] }
+	var footer []string
+	if p.NumberedOptionFooter {
+		footer = optionFooter.FindStringSubmatch(strings.Join(last(3), "\n"))
+	}
+	defer func() {
+		result.NumericEnter = p.NumericEnter
+		if footer == nil || !result.State.Menu() {
+			return
+		}
+		selected, _ := strconv.Atoi(footer[1])
+		total, _ := strconv.Atoi(footer[2])
+		complete := total > 0 && len(result.Choices) == total && selected == result.Selected
+		for i, choice := range result.Choices {
+			complete = complete && choice.N == i+1
+		}
+		if !complete {
+			result.IncompleteMenu = true
+			result.Choices = nil
+		}
+	}()
 
 	// Out of quota overrides everything, even a live-looking input box below the banner.
 	// Only near the bottom: an old banner scrolled away means the agent has recovered.
@@ -308,7 +333,7 @@ func Classify(lines []string, p *Patterns, quiet time.Duration) (result Detectio
 	// The live input box's footer at the very bottom settles it: idle, or working when the
 	// status line (just above the box) says so. Menus further up are history.
 	bottom := strings.Join(last(5), "\n")
-	if match(p.AtPrompt, bottom) && (!p.FooterAfterRule || match(p.AtPrompt, strings.Join(last(1), "\n"))) {
+	if footer == nil && match(p.AtPrompt, bottom) && (!p.FooterAfterRule || match(p.AtPrompt, strings.Join(last(1), "\n"))) {
 		if p.FooterAfterRule {
 			start := 0
 			for i, line := range filled {
@@ -367,6 +392,9 @@ func Classify(lines []string, p *Patterns, quiet time.Duration) (result Detectio
 			}
 			return Detection{State: c.st, Prompt: prompt, Choices: choices, Selected: selected}
 		}
+	}
+	if footer != nil {
+		return Detection{State: Dialog, Prompt: QuestionText(tail, first), Choices: choices, Selected: selected}
 	}
 	if match(p.Working, screen) {
 		return Detection{State: Working}

@@ -182,7 +182,7 @@ func (w *watcher) evaluate() {
 		if w.inFlight > 0 {
 			break // a non-owner key admitted before this menu is still going in: read it once it landed
 		}
-		if label, ok := w.gateFor(d); ok {
+		if label, ok := w.gateFor(d); ok && !d.IncompleteMenu {
 			// Answered once the dialog held still (a menu drawn a moment ago may not take
 			// keys yet), and not again while it is still on its way out.
 			sig := d.Signature()
@@ -302,6 +302,9 @@ func (w *watcher) menuLocked(d screen.Detection) {
 	if prompt == "" {
 		prompt = w.info.Label + " is asking something on its screen."
 	}
+	if d.IncompleteMenu {
+		prompt += " Some choices are outside the captured screen. Open the terminal to answer."
+	}
 	p.emitLocked(runner.Event{Kind: runner.EvApproval, Approval: &runner.ApprovalRequest{
 		ID: w.pending.id, Kind: kind, Tool: model.ToolTerminalMenu, Input: input,
 		Description: menuDescription(w.info.Label, d.State), Question: prompt, Options: d.Labels(),
@@ -366,6 +369,9 @@ func (w *watcher) pick(choice string, syn screen.Synonyms) error {
 	for stuck, steps := 0, 0; stuck < pickRetries && steps < 4*len(d.Choices)+4; steps++ {
 		if !d.State.Menu() {
 			return errors.New("the menu left the screen before it was answered")
+		}
+		if d.IncompleteMenu {
+			return errors.New("the menu is incomplete; open the terminal to answer")
 		}
 		keys, err := screen.PlanAnswer(d, choice, syn)
 		if err != nil {
