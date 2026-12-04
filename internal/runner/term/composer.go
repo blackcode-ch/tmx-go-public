@@ -20,6 +20,14 @@ func (w *watcher) boxEmpty() bool {
 	if emptyComposer(strings.Join(all, "\n"), w.info.Name) {
 		return true
 	}
+	if w.info.Name == model.HarnessCodex {
+		for i, line := range all {
+			if strings.TrimSpace(line) == "› Ask Codex to do anything" && strings.TrimSpace(typed[i]) == "›" {
+				all[i] = typed[i]
+			}
+		}
+		return emptyComposer(strings.Join(all, "\n"), w.info.Name)
+	}
 	if w.info.Name == model.HarnessOpenCode {
 		for i, line := range all {
 			if strings.HasPrefix(strings.TrimSpace(line), "┃  Ask anything…") {

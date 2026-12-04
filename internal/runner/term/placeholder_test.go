@@ -4,8 +4,31 @@ import (
 	"testing"
 	"time"
 
+	"github.com/blackcode-ch/tmx-go/internal/harness"
 	"github.com/blackcode-ch/tmx-go/internal/model"
 )
+
+func TestCodexIdlePlaceholderRepairsWorkingState(t *testing.T) {
+	for _, tc := range []struct {
+		name, style string
+		want        model.AgentState
+	}{
+		{"placeholder", "\x1b[2m", model.StateIdle},
+		{"typed draft with the same text", "", model.StateWorking},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, _ := newGuardedTestProcess(t)
+			p.w.info, _ = harness.Get(model.HarnessCodex)
+			p.state = model.StateWorking
+			p.w.scr.Write([]byte("› " + tc.style + "Ask Codex to do anything\x1b[0m\r\n\r\n  gpt-6-astra medium · ~\\work"))
+			p.w.idleSince = time.Now().Add(-idleHold)
+			p.w.evaluate()
+			if p.state != tc.want {
+				t.Fatalf("state = %s, want %s", p.state, tc.want)
+			}
+		})
+	}
+}
 
 // Claude Code's input box after a turn, as on hosta-go on 17 Nov: the prompt sign, then a
 // placeholder drawn as a hint. box is what follows the prompt sign, with its escape codes.
