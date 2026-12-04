@@ -165,7 +165,7 @@ func cmdRun(e *env, args []string) error {
 	profile := fs.String("profile", "", "agent profile (default: the built-in profile of the level)")
 	mdl := fs.String("model", "", "model (default: the profile's)")
 	mode := fs.String("mode", "", "chat or terminal")
-	harness := fs.String("harness", "", "claude, codex, opencode, pi or shell")
+	harness := fs.String("harness", "", "claude, codex, opencode, local, pi or shell")
 	account := fs.String("account", "", "the harness account it runs as (default: the harness's default for new agents)")
 	prompt := fs.String("prompt", "", "first message")
 	role := fs.String("role", "", "short role")

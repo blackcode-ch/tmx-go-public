@@ -169,6 +169,7 @@ func (t *Tools) register(s *sdk.Server) {
 	sdk.AddTool(s, &sdk.Tool{Name: "withdraw_hold", Description: "Take back your own guard hold that still waits for the owner (you decided not to run that command), so it never reaches them. Give its id, or none to take back all your waiting holds. It never runs or allows anything."}, t.withdrawHold)
 	sdk.AddTool(s, &sdk.Tool{Name: "my_cards", Description: "Your own cards that still wait on the owner's list: questions (ask_owner) and messages you asked the owner to send (person_message, whatsapp_send), with id, text, options, when asked, whether parked for later. Read only."}, t.myCards)
 	sdk.AddTool(s, &sdk.Tool{Name: "withdraw_card", Description: "Take back one of your own cards on the owner's list while the owner has not answered it: a question (it is no longer needed, or you found the answer) or a message waiting for the owner's Allow (it is then not sent). Give its id (from my_cards) and a short reason the owner can read. It is never an answer and runs nothing; an answered card cannot be withdrawn. For a held command use withdraw_hold."}, t.withdrawCard)
+	t.registerMemory(s)
 	sdk.AddTool(s, &sdk.Tool{Name: "ask_owner", Description: "Ask the owner a question (shows in their Needs-you inbox). Returns at once; the answer arrives later as a message."}, t.askOwner)
 }
 

@@ -226,7 +226,7 @@ func (f *Fleet) reattachModeLocked(ctx context.Context, r *agentRec, ext extServ
 	f.appendLocked(r, model.TimelineEntry{Kind: model.EntrySystem, Text: "still running: reattached after the daemon restarted"})
 	f.saveAgentLocked(r)
 	done := r.done
-	f.goTracked(func() { f.consume(r, proc, done) })
+	f.goTracked(func() { f.consume(r, proc, done, processRecoveryIdentity{}) })
 	f.mu.Unlock()
 	f.tryDeliver(id)
 	return true, nil

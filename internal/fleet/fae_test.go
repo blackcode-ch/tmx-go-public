@@ -104,3 +104,40 @@ func TestFreeWorkerUpgradeKeepsExistingProfileSettings(t *testing.T) {
 		t.Fatalf("migration overrode later edits: %v", p.CanLaunch)
 	}
 }
+
+func TestLocalHarnessFreeWorkerUsesFaeSpec(t *testing.T) {
+	e := newEnv(t)
+	f := e.started()
+	project := workerProject(t, f)
+	seat, err := f.LaunchAgent(OwnerCaller, LaunchRequest{
+		ProjectID: project, Name: "local-fae", Harness: model.HarnessLocal, Profile: model.FreeWorkerProfile,
+	})
+	if err != nil || seat.Harness != model.HarnessLocal || seat.Account != "none" || seat.Model != model.FaeDefaultModel {
+		t.Fatalf("launch: %+v, %v", seat, err)
+	}
+	spec := e.chat.Last(seat.ID).Spec
+	want, _ := model.FaeModelName(model.FaeDefaultModel)
+	if spec.Model != want || spec.LocalBaseURL != model.FaeBaseURL || spec.LocalEffect == nil {
+		t.Fatalf("wrong native Fae runner spec: model=%q endpoint=%q", spec.Model, spec.LocalBaseURL)
+	}
+}
+
+func TestLocalHarnessBonsaiUsesLoopbackProfile(t *testing.T) {
+	e := newEnv(t)
+	f := e.started()
+	project := workerProject(t, f)
+	for _, provider := range []string{model.BonsaiProvider, model.PrismProvider} {
+		t.Run(provider, func(t *testing.T) {
+			seat, err := f.LaunchAgent(OwnerCaller, LaunchRequest{
+				ProjectID: project, Name: provider, Harness: model.HarnessLocal, Model: provider + "/model-fixture",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			spec := e.chat.Last(seat.ID).Spec
+			if spec.LocalBaseURL != model.BonsaiBaseURL || spec.Model != "model-fixture" || spec.LocalContextWindow != 32768 || spec.LocalOllamaTimings {
+				t.Fatalf("endpoint=%q model=%q window=%d ollama=%v", spec.LocalBaseURL, spec.Model, spec.LocalContextWindow, spec.LocalOllamaTimings)
+			}
+		})
+	}
+}

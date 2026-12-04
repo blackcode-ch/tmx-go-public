@@ -42,7 +42,7 @@ export async function switchMode(agent: Agent, mode: Mode, say = false): Promise
 
 /** The agent can switch to its screen now (it runs; not queued or paused). */
 export function canOpenScreen(a: Agent): boolean {
-  return hasChatMode(a.harness) && a.mode === "chat" && !a.pending_mode && isRunning(a.state) && a.state !== "queued" && a.state !== "paused";
+  return a.harness !== "local" && hasChatMode(a.harness) && a.mode === "chat" && !a.pending_mode && isRunning(a.state) && a.state !== "queued" && a.state !== "paused";
 }
 
 function Spinner({ className }: { className?: string }) {

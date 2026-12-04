@@ -11,7 +11,7 @@ import (
 
 // consume drains one process's events until the channel closes. It always drains, even
 // after the agent is gone, so a runner never blocks on a full channel.
-func (f *Fleet) consume(r *agentRec, proc runner.Process, done chan struct{}) {
+func (f *Fleet) consume(r *agentRec, proc runner.Process, done chan struct{}, origin processRecoveryIdentity) {
 	defer close(done)
 	// The ID is stable, but controls replace the whole r.a value under f.mu.
 	f.mu.Lock()
@@ -24,7 +24,7 @@ func (f *Fleet) consume(r *agentRec, proc runner.Process, done chan struct{}) {
 			f.handleExit(r, proc, ev.ExitCode, ev.Err)
 			continue
 		}
-		if f.handleEvent(r, proc, ev) {
+		if f.handleEvent(r, proc, ev, origin) {
 			f.goTracked(func() { f.tryDeliver(id) })
 		}
 	}
@@ -36,16 +36,24 @@ func (f *Fleet) consume(r *agentRec, proc runner.Process, done chan struct{}) {
 }
 
 // handleEvent applies one event; it reports whether queued mail may now be deliverable.
-func (f *Fleet) handleEvent(r *agentRec, proc runner.Process, ev runner.Event) (deliver bool) {
+func (f *Fleet) handleEvent(r *agentRec, proc runner.Process, ev runner.Event, origins ...processRecoveryIdentity) (deliver bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if r.proc != proc || f.agents[r.a.ID] != r {
+	stale := r.proc != proc || proc == nil || f.agents[r.a.ID] != r
+	if ev.Recovery != nil {
+		origin := processRecoveryIdentity{generation: r.processGeneration, session: r.a.SessionID}
+		if len(origins) != 0 {
+			origin = origins[0]
+		}
+		f.recordRecoveryLocked(r, ev, origin, stale)
+	}
+	if stale {
 		return false // a stale process (restarted or removed agent)
 	}
 	f.observeTasksLocked(r, ev)
 	switch ev.Kind {
 	case runner.EvMailDelivery:
-		if ev.Delivery == "submitted" || ev.Delivery == "unconfirmed" || ev.Delivery == "menu_wait" || ev.Delivery == "dispatching" {
+		if ev.Delivery == "accepted" || ev.Delivery == "submitted" || ev.Delivery == "unconfirmed" || ev.Delivery == "menu_wait" || ev.Delivery == "dispatching" {
 			f.mailReceiptLocked(r.a.ID, ev.MessageIDs, ev.Delivery)
 			if d, ok := proc.(runner.MailDiagnoser); ok && (ev.Delivery == "submitted" || ev.Delivery == "unconfirmed") {
 				for _, id := range ev.MessageIDs {
@@ -55,6 +63,11 @@ func (f *Fleet) handleEvent(r *agentRec, proc runner.Process, ev runner.Event) (
 		}
 	case runner.EvState:
 		st := ev.State
+		if st == model.StateIdle {
+			if ready, ok := proc.(runner.TurnReadiness); ok && !ready.CanAcceptTurn() {
+				return false
+			}
+		}
 		if st == model.StateIdle {
 			r.ownerMailInterrupt = nil
 			r.ownerMailTurn = nil
@@ -159,6 +172,10 @@ func (f *Fleet) handleEvent(r *agentRec, proc runner.Process, ev runner.Event) (
 			f.recordAccountTurnsLocked(r.a, ev.Turns)
 		}
 		f.saveAgentLocked(r)
+	case runner.EvContext:
+		if ev.Context != nil {
+			f.bus.Publish(model.BusEvent{Type: model.EvAgentContext, AgentID: r.a.ID, ProjectID: r.a.ProjectID, Data: *ev.Context})
+		}
 	case runner.EvProgress:
 		r.updateActivity = time.Now()
 		r.updateIdleAt = time.Time{}
@@ -185,6 +202,9 @@ func (f *Fleet) handleExit(r *agentRec, proc runner.Process, code int, err error
 		return
 	}
 	f.deleteCodexGuardAuth(r.a.ID)
+	if r.a.Harness == model.HarnessLocal {
+		f.revokeLocalAgentCredentialLocked(r)
+	}
 	f.observeTasksLocked(r, runner.Event{Kind: runner.EvExit})
 	f.processes.StopOwner(r.a.ID)
 	if ids, receiptErr := f.st.PendingMailReceipts(r.a.ID); receiptErr == nil {

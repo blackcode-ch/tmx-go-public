@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/blackcode-ch/tmx-go/internal/model"
 )
@@ -49,6 +50,13 @@ func PlainText(s string) string {
 	}, s)
 }
 
+// LocalMemoryRequest carries a native memory operation and its trusted admission provenance.
+type LocalMemoryRequest struct {
+	Tool, Text, Query, ID, ExpiresAt string
+	SourceEventID                    string
+	SourceAt                         time.Time
+}
+
 // Spec is everything needed to start one agent process.
 type Spec struct {
 	AgentID         string
@@ -68,6 +76,11 @@ type Spec struct {
 	AgyFullAccess   bool
 
 	FaeRuntimeContextCap int // tokens; zero uses the default
+	LocalMemory          func(context.Context, LocalMemoryRequest) (string, error)
+	LocalEffect          func(ctx context.Context, seat, key, name string, args json.RawMessage) (string, error)
+	LocalBaseURL         string
+	LocalContextWindow   int
+	LocalOllamaTimings   bool
 
 	// CodexWindowsSandbox: Codex's own sandbox on Windows. Nothing sets it today (there is no
 	// config key or API field for it): Windows Codex runs unsandboxed, see harness.CodexPolicy.
@@ -167,6 +180,12 @@ const (
 	EvOutput            EventKind = "output"   // terminal bytes
 	EvProgress          EventKind = "progress" // meaningful terminal text changed, excluding redraws/spinners
 	EvExit              EventKind = "exit"     // process ended; the channel is closed right after
+	EvReady             EventKind = "ready"
+	EvWorking           EventKind = "working"
+	EvWaiting           EventKind = "waiting"
+	EvContext           EventKind = "context"
+	EvInputAccepted     EventKind = "input_accepted"
+	EvResult            EventKind = "result"
 )
 
 // EvRateLimit: the harness says a limit of the owner's plan stopped it (RateLimit set; Claude's
@@ -174,6 +193,8 @@ const (
 const EvRateLimit EventKind = "rate_limit"
 
 type Event struct {
+	Context    *ContextUsage
+	Recovery   *RecoverySignal
 	MessageIDs []string // EvMailDelivery: local mail carried by this process
 	Delivery   string   // submitted (paste+Enter written), or unconfirmed
 	Kind       EventKind
@@ -196,6 +217,10 @@ const EvMailDelivery EventKind = "mail_delivery"
 type MailSender interface {
 	SendMail(text string, ids []string) error
 }
+
+// TurnReadiness lets Fleet revalidate an idle notification buffered before
+// a native runner accepted another turn.
+type TurnReadiness interface{ CanAcceptTurn() bool }
 
 // LaunchPromptSender delivers a new launch's first turn once the harness can
 // submit it. Other turns continue to use the ordinary process paths.

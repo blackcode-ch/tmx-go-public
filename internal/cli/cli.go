@@ -41,7 +41,7 @@ Fleet:
   tmx project ls
   tmx project rm NAME --yes       stops and removes its agents; the folder stays
   tmx run NAME --project P [--profile P | --level worker|lead] [--model M] [--mode chat|terminal]
-                           [--harness claude|codex|opencode|agy|pi|shell] [--prompt TEXT] [--role R] [--brief B]
+                           [--harness claude|codex|opencode|local|agy|pi|shell] [--prompt TEXT] [--role R] [--brief B]
                            [--conversation ID]   resume an existing claude/codex conversation of the folder
                            [--no-wait] [--force]
   tmx send NAME [-f FILE]... TEXT...  message an agent as the owner (-f attaches a file)
@@ -54,6 +54,7 @@ Fleet:
   tmx approve ID [ANSWER...]      allow a permission request, or answer a question
   tmx deny ID [--message TEXT]
   tmx harnesses                   which harnesses are installed, their modes
+  tmx recovery-events NAME [--after SEQUENCE]
   tmx discover [--all]            claude/codex sessions running outside tmx, with their conversation
   tmx adopt PID --yes [--name N] [--project P] [--level L] [--conversation ID]
                                   stop that session (SIGTERM) and resume it under tmx
@@ -161,7 +162,7 @@ func init() {
 		"start": cmdAction("start"), "stop": cmdAction("stop"), "restart": cmdAction("restart"),
 		"rm": cmdRm, "approvals": cmdApprovals, "cards": cmdCards, "debug": cmdDebug, "shelve": cmdShelve, "unshelve": cmdUnshelve, "approve": cmdApprove, "deny": cmdDeny,
 		"mcp": cmdMCPArgs, "companion": cmdCompanion, "version": cmdVersion, "hook": cmdHook, "gate": cmdGate, "guard": cmdGuard,
-		"harnesses": cmdHarnesses, "discover": cmdDiscover, "adopt": cmdAdopt,
+		"harnesses": cmdHarnesses, "discover": cmdDiscover, "adopt": cmdAdopt, "recovery-events": cmdRecoveryEvents,
 		"p2p": cmdP2P, "chat": cmdChat, "skill": cmdSkill, "update": cmdUpdate,
 		"mode":      cmdMode, // mode.go
 		"processes": cmdProcesses,

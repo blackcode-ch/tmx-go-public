@@ -225,7 +225,7 @@ function Detail({ label, children, mono, copy }: { label: string; children: Reac
  * The Terminal view of a chat agent offers the same change towards its screen.
  */
 function ModeSwitch({ agent }: { agent: Agent }) {
-  if (!hasChatMode(agent.harness) || agent.state === "paused") return null;
+  if (agent.harness === "local" || !hasChatMode(agent.harness) || agent.state === "paused") return null;
   const cls = "ml-2 h-6 align-middle";
   if (agent.pending_mode) {
     return (
@@ -366,20 +366,22 @@ export function AgentPage({ id, tab }: { id: string; tab?: string }) {
   // the same conversation); the others only have their screen: the harness, Log, Details.
   const screen = agent?.mode === "terminal";
   const chatCapable = hasChatMode(agent?.harness);
+  const terminalCapable = agent?.harness !== "local";
   // Classic, on a wide screen (parity B1; lib/agent-view.ts): Chat and Terminal side by side,
   // Python's "Split workspace"; "Focus view" is one at a time, the tabs.
   const wide = useMedia(`(min-width: ${SPLIT_MIN_WIDTH}px)`);
   const panes = useUI((s) => s.agentPanes);
-  const split = splitApplies({ classic, wide, layout: panes, chatCapable, harness: agent?.harness });
+  const split = terminalCapable && splitApplies({ classic, wide, layout: panes, chatCapable, harness: agent?.harness });
   const home = screen ? "terminal" : "conversation"; // the tab without a name in the URL
   // Classic (the owner #7, 17 Nov; lib/agent-view.ts): Python's toggle, Chat · Terminal · Details. A
   // click only changes the view, whatever mode the agent runs in: the view is the one in the
   // address, else the one last chosen for this agent on this device, else Chat.
-  const current = classic
+  const selectedView = classic
     ? resolveAgentView(tab, rememberedAgentView(id), chatCapable)
     : tab === "details" || tab === "terminal" || tab === "conversation"
       ? tab
       : home;
+  const current = !terminalCapable && selectedView === "terminal" ? "conversation" : selectedView;
 
   useEffect(() => {
     if (!split) return;
@@ -499,7 +501,7 @@ export function AgentPage({ id, tab }: { id: string; tab?: string }) {
         >
           <TabsList variant="line" className="h-8 gap-3 p-0 md:h-9 md:gap-4">
             {chatCapable && <TabsTrigger value="conversation" className="h-8 flex-none px-0 text-[0.8125rem] md:h-9">{classic || phone ? "Chat" : "Conversation"}</TabsTrigger>}
-            <TabsTrigger value="terminal" className="h-8 flex-none gap-1.5 px-0 text-[0.8125rem] md:h-9" title={`${harnessLabel(agent.harness)}'s own screen`}>
+            {terminalCapable && <TabsTrigger value="terminal" className="h-8 flex-none gap-1.5 px-0 text-[0.8125rem] md:h-9" title={`${harnessLabel(agent.harness)}'s own screen`}>
               {classic || phone ? "Terminal" : harnessLabel(agent.harness)}
               {!classic && chatCapable && screen && (
                 <>
@@ -507,12 +509,12 @@ export function AgentPage({ id, tab }: { id: string; tab?: string }) {
                   <span className="sr-only">(open)</span>
                 </>
               )}
-            </TabsTrigger>
+            </TabsTrigger>}
             {!chatCapable && <TabsTrigger value="conversation" className="h-8 flex-none px-0 text-[0.8125rem] md:h-9">Log</TabsTrigger>}
             <TabsTrigger value="details" className="h-8 flex-none px-0 text-[0.8125rem] md:h-9">Details</TabsTrigger>
           </TabsList>
         </Tabs>}
-        {classic && wide && chatCapable && agent.harness !== "shell" && (
+        {classic && wide && chatCapable && terminalCapable && agent.harness !== "shell" && (
           <button
             type="button"
             onClick={() => ui.setAgentPanes({ ...panes, split: !panes.split })}

@@ -1,0 +1,7 @@
+{
+  "endpoint": "http://fae:11434/v1",
+  "model": "gemma4:e4b",
+  "budget": "10m",
+  "max_tokens": 384,
+  "ollama_timings": true
+}

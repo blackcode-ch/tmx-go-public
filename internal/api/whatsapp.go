@@ -384,6 +384,9 @@ func agentEvent(c fleet.Caller, ev model.BusEvent) (model.BusEvent, bool) {
 	if c.Owner {
 		return ev, true
 	}
+	if ev.Type == model.EvRecoveryEvent || ev.Type == model.EvAgentContext {
+		return ev, c.AgentID != "" && c.AgentID == ev.AgentID
+	}
 	if strings.HasPrefix(ev.Type, "whatsapp.") || ev.Type == accounts.EvUpdated { // the owner's accounts are theirs alone
 		return ev, false
 	}

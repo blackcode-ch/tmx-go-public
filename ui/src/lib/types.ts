@@ -2,7 +2,7 @@
 // Times are Unix milliseconds.
 
 export type Level = "head" | "lead" | "worker";
-export type Harness = "claude" | "codex" | "opencode" | "agy" | "antigravity" | "gemini" | "pi" | "shell";
+export type Harness = "claude" | "codex" | "opencode" | "agy" | "antigravity" | "gemini" | "pi" | "shell" | "local";
 export type Mode = "chat" | "terminal";
 export type AgentState = "starting" | "working" | "idle" | "waiting" | "stopped" | "exited" | "error" | "queued" | "paused";
 

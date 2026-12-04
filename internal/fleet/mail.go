@@ -297,6 +297,10 @@ func (f *Fleet) deliverOwner(m model.Message) {
 		f.mu.Unlock()
 		return
 	}
+	if ready, ok := r.proc.(runner.TurnReadiness); ok && !ready.CanAcceptTurn() {
+		f.mu.Unlock()
+		return
+	}
 	// tryDeliver (the agent just went idle) may have taken it between SendMessage storing it
 	// and now: deliver it once.
 	if cur, err := f.st.GetMessage(m.ID); err != nil || cur.State != model.MsgQueued {
@@ -388,9 +392,13 @@ func (f *Fleet) tryDeliver(id string) {
 		f.mu.Unlock()
 		return
 	}
+	if ready, ok := r.proc.(runner.TurnReadiness); ok && !ready.CanAcceptTurn() {
+		f.mu.Unlock()
+		return
+	}
 	terminal := typedTerminal(r.a)
 	limit := maxBatchedMail
-	if terminal {
+	if terminal || r.a.Harness == model.HarnessLocal {
 		limit = 1
 	} // one message per native submit
 	msgs, err := f.st.ListMessages(store.MessageFilter{To: id, State: model.MsgQueued, Limit: limit, Oldest: true, DeliveryPriority: true})

@@ -29,6 +29,9 @@ func (c Config) Production() bool { return c.Profile == ProfileProduction }
 // EnvPort overrides config.json for both the daemon and its clients.
 const EnvPort = "TMXG_PORT"
 
+const EnvLocalBaseURL = "TMXG_LOCAL_BASE_URL"
+const DefaultLocalBaseURL = "http://127.0.0.1:11434/v1"
+
 // Config is config.json. Zero fields take their defaults on Load.
 type Config struct {
 	// AllowUserAccounts explicitly allows this node to use the OS user's AI logins.
@@ -50,7 +53,9 @@ type Config struct {
 	Port               int             `json:"port"`
 	ClaudeCommand      string          `json:"claude_command,omitempty"` // "" = claude on PATH
 
-	FaeRuntimeContextCap int `json:"fae_runtime_context_cap,omitempty"` // tokens; default 32768
+	// LocalBaseURL is the OpenAI-compatible endpoint for native local seats without a provider override.
+	LocalBaseURL         string `json:"local_base_url,omitempty"`
+	FaeRuntimeContextCap int    `json:"fae_runtime_context_cap,omitempty"` // tokens; default 32768
 
 	// PhoneLock locks tmx on paired phones while they are in the background
 	// (internal/api/phonelock.go); nil = on, after five minutes.
@@ -307,6 +312,17 @@ func (c Config) EffectivePolicy() model.Policy {
 
 // URL is the daemon's base URL.
 func (c Config) URL() string { return fmt.Sprintf("http://127.0.0.1:%d", c.Port) }
+
+// EffectiveLocalBaseURL resolves the native local endpoint at daemon startup.
+func (c Config) EffectiveLocalBaseURL() string {
+	if endpoint := strings.TrimSpace(os.Getenv(EnvLocalBaseURL)); endpoint != "" {
+		return endpoint
+	}
+	if endpoint := strings.TrimSpace(c.LocalBaseURL); endpoint != "" {
+		return endpoint
+	}
+	return DefaultLocalBaseURL
+}
 
 // Load reads config.json (a missing file is fine) and fills defaults. When the file is
 // missing it is written with the defaults, so the owner has something to edit.

@@ -1,7 +1,7 @@
 import type { CreateProjectBody, Harness, HarnessInfo } from "./types";
 
 export function projectLeadHarnesses(harnesses: HarnessInfo[]): HarnessInfo[] {
-  return harnesses.filter((h) => h.modes.includes("chat"));
+  return harnesses.filter((h) => h.name !== "local" && h.modes.includes("chat"));
 }
 
 export function createProjectPayload(input: {

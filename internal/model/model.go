@@ -30,6 +30,7 @@ const (
 	HarnessShell    Harness = "shell"
 	HarnessCodex    Harness = "codex"
 	HarnessOpenCode Harness = "opencode"
+	HarnessLocal    Harness = "local"
 	HarnessPi       Harness = "pi"
 	HarnessGemini   Harness = "gemini"
 )
@@ -692,6 +693,8 @@ const (
 	EvThreadRemoved    = "thread.removed"    // a topic was deleted; data: {"id"}
 	EvThreadEntry      = "thread.entry"      // a line was added to a thread's log; data: ThreadEntry
 	EvThreadLink       = "thread.link"       // a link was attached or ended (the Matrix); data: ThreadLink
+	EvRecoveryEvent    = "recovery.event"    // redacted native recovery envelope
+	EvAgentContext     = "agent.context"     // native model context usage
 )
 
 type BusEvent struct {

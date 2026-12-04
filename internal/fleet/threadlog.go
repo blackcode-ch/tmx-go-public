@@ -36,6 +36,7 @@ type AddEntryRequest struct {
 	Link     string `json:"link,omitempty"`
 	Card     int64  `json:"card,omitempty"`
 	Corrects string `json:"corrects,omitempty"`
+	retryKey string
 }
 
 // logThreadLocked is the thread a caller files in or reads: the owner names one; the head
@@ -140,6 +141,10 @@ func (f *Fleet) AddEntry(c Caller, req AddEntryRequest) (model.ThreadEntry, bool
 		e.By, e.ByID = r.a.Name, r.a.ID
 	}
 	e.ID = entryID(t.ID, kind, text, now)
+	if req.retryKey != "" {
+		sum := sha256.Sum256([]byte("local-harness\x00" + c.ID() + "\x00" + req.retryKey))
+		e.ID = hex.EncodeToString(sum[:16])
+	}
 	added, err := f.st.AddEntry(e)
 	if err != nil {
 		return model.ThreadEntry{}, false, err

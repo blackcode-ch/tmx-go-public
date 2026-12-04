@@ -16,6 +16,11 @@ import (
 
 var faeRuntimeCapLogged sync.Map // canonical Ollama tag -> logged in this process
 
+// FaeContext validates the installed Ollama model and returns its effective context.
+func FaeContext(baseURL, name string, runtimeCap int) (int, error) {
+	return faeContext(baseURL, name, runtimeCap)
+}
+
 func faeContext(baseURL, name string, runtimeCap int) (int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()

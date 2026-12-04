@@ -79,7 +79,9 @@ func (f *Fleet) CreateProject(c Caller, req ProjectRequest) (model.Project, erro
 	f.mu.Lock()
 	leadHarness := model.HarnessClaude
 	var err error
-	if req.Lead == nil {
+	if req.Harness == model.HarnessLocal {
+		err = errf(KindInvalid, "the local harness cannot launch a project lead")
+	} else if req.Lead == nil {
 		leadHarness, _, err = f.harnessModeLocked(req.Harness, model.ModeChat)
 	} else if req.Harness != "" || req.Profile != "" || req.Model != "" {
 		err = errf(KindInvalid, "harness, profile and model apply only when launching a new lead")

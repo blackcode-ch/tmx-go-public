@@ -11,6 +11,7 @@ export const HARNESS_LABEL: Record<Harness, string> = {
   gemini: "Gemini CLI",
   pi: "pi",
   shell: "Shell",
+  local: "Local model",
 };
 
 export function harnessLabel(h: string | undefined | null): string {
@@ -26,6 +27,7 @@ export const FALLBACK_HARNESSES: HarnessInfo[] = [
   { name: "gemini", label: "Gemini CLI", modes: ["terminal"], installed: false, structured: false, install: "npm i -g @google/gemini-cli" },
   { name: "pi", label: "pi", modes: ["terminal"], installed: false, structured: false, install: "npm i -g --ignore-scripts @earendil-works/pi-coding-agent" },
   { name: "shell", label: "Shell", modes: ["terminal"], installed: true, structured: false },
+  { name: "local", label: "Local model", modes: ["chat"], installed: true, structured: true },
 ];
 
 /** The harness has a chat mode as well as its own screen (Claude Code, Codex): the agent can switch live. */

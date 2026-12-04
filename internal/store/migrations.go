@@ -615,6 +615,98 @@ CREATE INDEX reminders_due ON reminders(state, fire_at);`,
 	// A fleet-lead label needs durable receipt provenance, not a sender-name claim.
 	`ALTER TABLE peer_messages ADD COLUMN verified_sender TEXT NOT NULL DEFAULT '';`,
 	`ALTER TABLE peer_messages ADD COLUMN verified_generation TEXT NOT NULL DEFAULT '';`,
+	// Memory (DESIGN.md "Memory"): durable facts, decisions, preferences, gotchas and
+	// how-tos, searchable through an FTS5 index (memories_fts, kept in step by triggers,
+	// same pattern as transcripts_fts); their event history; and the owner's one settings row.
+	`
+CREATE TABLE memories (
+	id TEXT PRIMARY KEY,
+	scope TEXT NOT NULL,
+	project_id TEXT NOT NULL DEFAULT '',
+	kind TEXT NOT NULL DEFAULT 'fact',
+	text TEXT NOT NULL,
+	tags TEXT NOT NULL DEFAULT '[]',
+	status TEXT NOT NULL,
+	pinned INTEGER NOT NULL DEFAULT 0,
+	by_name TEXT NOT NULL DEFAULT '',
+	by_id TEXT NOT NULL DEFAULT '',
+	by_level TEXT NOT NULL DEFAULT '',
+	source TEXT NOT NULL DEFAULT '',
+	supersedes TEXT NOT NULL DEFAULT '',
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+CREATE INDEX memories_scope_status ON memories(scope, project_id, status);
+CREATE VIRTUAL TABLE memories_fts USING fts5(text, tags, content='memories', content_rowid='rowid', tokenize='unicode61 remove_diacritics 2');
+CREATE TRIGGER memories_ai AFTER INSERT ON memories BEGIN
+	INSERT INTO memories_fts(rowid, text, tags) VALUES (new.rowid, new.text, new.tags);
+END;
+CREATE TRIGGER memories_ad AFTER DELETE ON memories BEGIN
+	INSERT INTO memories_fts(memories_fts, rowid, text, tags) VALUES ('delete', old.rowid, old.text, old.tags);
+END;
+CREATE TRIGGER memories_au AFTER UPDATE ON memories BEGIN
+	INSERT INTO memories_fts(memories_fts, rowid, text, tags) VALUES ('delete', old.rowid, old.text, old.tags);
+	INSERT INTO memories_fts(rowid, text, tags) VALUES (new.rowid, new.text, new.tags);
+END;
+
+CREATE TABLE memory_events (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	memory_id TEXT NOT NULL,
+	action TEXT NOT NULL,
+	by_name TEXT NOT NULL DEFAULT '',
+	by_id TEXT NOT NULL DEFAULT '',
+	scope TEXT NOT NULL DEFAULT '',
+	project_id TEXT NOT NULL DEFAULT '',
+	text TEXT NOT NULL DEFAULT '',
+	at INTEGER NOT NULL
+);
+CREATE INDEX memory_events_at ON memory_events(at);
+CREATE INDEX memory_events_memory ON memory_events(memory_id, at);
+
+CREATE TABLE memory_settings (
+	id INTEGER PRIMARY KEY CHECK (id = 1),
+	data TEXT NOT NULL
+);
+`,
+	// The Librarian (DESIGN.md "Memory", Librarian): a background pass that connects a new,
+	// unlinked ("pending") memory to existing memories and entities, off by default. Every
+	// existing memory gets link_state 'pending' (the librarian only runs when the owner turns it
+	// on, so this costs nothing until then). memory_entities is a thing a memory mentions
+	// (person, project, tool, ...); memory_links connects a memory to another memory or to an
+	// entity, made by the librarian, deduped by (from_id, to_id, relation).
+	`
+ALTER TABLE memories ADD COLUMN link_state TEXT NOT NULL DEFAULT 'pending';
+ALTER TABLE memories ADD COLUMN link_attempts INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE memories ADD COLUMN link_error TEXT NOT NULL DEFAULT '';
+ALTER TABLE memories ADD COLUMN linked_at INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX memories_link_state ON memories(link_state);
+
+CREATE TABLE memory_entities (
+	id TEXT PRIMARY KEY,
+	name TEXT NOT NULL,
+	kind TEXT NOT NULL DEFAULT '',
+	created_at INTEGER NOT NULL
+);
+
+CREATE TABLE memory_links (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	from_id TEXT NOT NULL,
+	to_id TEXT NOT NULL,
+	relation TEXT NOT NULL,
+	by_name TEXT NOT NULL DEFAULT '',
+	created_at INTEGER NOT NULL,
+	UNIQUE(from_id, to_id, relation)
+);
+CREATE INDEX memory_links_from ON memory_links(from_id);
+CREATE INDEX memory_links_to ON memory_links(to_id);
+`,
+	// Native seat provenance and expiry. Existing memory rows have no source event.
+	`
+ALTER TABLE memories ADD COLUMN source_event_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE memories ADD COLUMN source_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE memories ADD COLUMN expires_at INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX memories_local_owner ON memories(scope, project_id, by_id, status, expires_at);
+`,
 }
 
 func (s *Store) migrate() error {
@@ -652,6 +744,9 @@ func (s *Store) migrate() error {
 		return err
 	}
 	if err := s.ensureReportTracking(); err != nil {
+		return err
+	}
+	if err := s.ensureRecoverySchema(); err != nil {
 		return err
 	}
 	_, err = s.db.Exec(`

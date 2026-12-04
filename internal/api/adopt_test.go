@@ -15,8 +15,24 @@ func TestHarnessesDiscoverAdoptRoutes(t *testing.T) {
 		Structured bool
 		Installed  bool
 	}
-	if s := agent.do("GET", "/api/harnesses", nil, &hs); s != 200 || len(hs) != 7 || hs[1].Name != "codex" || !hs[1].Structured || hs[3].Name != "agy" || hs[4].Name != "gemini" || hs[6].Name != "shell" || !hs[6].Installed {
+	if s := agent.do("GET", "/api/harnesses", nil, &hs); s != 200 || len(hs) != 8 {
 		t.Fatalf("%d %+v", s, hs)
+	}
+	for _, name := range []string{"claude", "codex", "opencode", "agy", "gemini", "pi", "shell", "local"} {
+		found := false
+		for _, h := range hs {
+			if h.Name != name {
+				continue
+			}
+			found = true
+			if name == "local" && (!h.Structured || !h.Installed || len(h.Modes) != 1 || h.Modes[0] != "chat") ||
+				name == "codex" && !h.Structured || name == "shell" && !h.Installed {
+				t.Errorf("unexpected harness: %+v", h)
+			}
+		}
+		if !found {
+			t.Errorf("missing harness %q", name)
+		}
 	}
 	for _, r := range []struct{ m, p string }{{"GET", "/api/discover"}, {"POST", "/api/adopt"}} {
 		if s := agent.do(r.m, r.p, `{}`, nil); s != 403 {

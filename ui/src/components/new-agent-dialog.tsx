@@ -62,7 +62,7 @@ function HarnessOption({ h, selected, onSelect, locked }: { h: HarnessInfo; sele
     >
       <span className="text-[0.8125rem] font-medium">{h.label}</span>
       <span className="flex flex-wrap gap-1">
-        <Tag>{h.structured ? "Chat + terminal" : "Terminal only"}</Tag>
+        <Tag>{h.modes.includes("chat") ? (h.modes.includes("terminal") ? "Chat + terminal" : "Chat only") : "Terminal only"}</Tag>
         {h.installed ? <Tag tone="ok">Installed</Tag> : <Tag tone="warn">Not installed</Tag>}
       </span>
     </button>

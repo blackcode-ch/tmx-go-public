@@ -49,6 +49,9 @@ const (
 // guardWarningLocked reports whether a would run without the command guard, and why (nil = the
 // guard checks it). It reads settings files and changes nothing; the launch goes ahead either way.
 func (f *Fleet) guardWarningLocked(a model.Agent) *guardWarning {
+	if a.Harness == model.HarnessLocal {
+		return nil // the native model can only invoke the runner's typed tools
+	}
 	if a.Harness == model.HarnessShell {
 		return nil // the owner's terminal, not an agent
 	}

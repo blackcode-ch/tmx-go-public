@@ -42,6 +42,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 
 	mux.HandleFunc("POST /api/agents", s.launch)
 	mux.HandleFunc("GET /api/agents/{id}", s.getAgent)
+	mux.HandleFunc("GET /api/agents/{id}/recovery-events", s.ownerOnly(s.recoveryEvents))
 	mux.HandleFunc("DELETE /api/agents/{id}", s.managers(s.removeAgent))
 	mux.HandleFunc("POST /api/agents/{id}/start", s.start) // resources.go: force / no_wait
 	mux.HandleFunc("POST /api/agents/{id}/stop", s.act((*fleet.Fleet).StopAgent))
@@ -93,6 +94,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	s.updateRoutes(mux) // update.go
 	s.rulesRoutes(mux)  // rules.go
 	s.boardRoutes(mux)  // board.go
+	s.memoryRoutes(mux) // memory.go
 	s.matrixRoutes(mux) // matrix.go
 	s.companionRoutes(mux)
 	s.modeRoutes(mux)      // mode.go: POST /api/agents/{id}/mode

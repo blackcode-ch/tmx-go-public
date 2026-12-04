@@ -102,6 +102,8 @@ type Options struct {
 	// Rules is the fleet's rules source (rules.go, internal/rules): its text opens every agent's
 	// instructions. nil = none, the instructions are the profile's as before.
 	Rules *rules.Service
+	// MemoryAsker overrides the librarian's model call in tests.
+	MemoryAsker func(ctx context.Context, harness, model, system, prompt string) (string, error)
 }
 
 // Fleet is the orchestrator. Create with New, then Start; Close on shutdown.
@@ -152,12 +154,15 @@ type Fleet struct {
 
 	peer peerState // mail to and from the fleet's other machines (peermail.go)
 
-	watch   watchState    // the watch board and its sources (watch.go, watch_fleet.go)
+	watch   watchState // the watch board and its sources (watch.go, watch_fleet.go)
+	lib     *librarianState
+	libWake chan struct{}
 	procreg *procRegistry // processes seen under the agents (registry.go)
 }
 
 // agentRec is the live state of one agent. Guarded by Fleet.mu.
 type agentRec struct {
+	processGeneration  string         // durable generation of the installed native process
 	mailHandoff        bool           // claim-to-runner handoff in progress; guarded by Fleet.mu
 	ownerMailInterrupt runner.Process // head process awaiting idle after an owner message
 	ownerMailTurn      runner.Process // head process running an owner message that must finish
@@ -268,6 +273,8 @@ func New(opts Options) (*Fleet, error) {
 		projects: map[string]*model.Project{},
 		tokens:   map[string]string{},
 		perms:    map[string]permRequest{},
+		lib:      newLibrarianState(),
+		libWake:  make(chan struct{}, 1),
 	}
 	if opts.HostExecutable != "" { // agents' tools outlive the daemon too (processes/hosted.go)
 		f.processes.EnableHosts(opts.HostExecutable, filepath.Join(opts.Paths.Home, "processes"))

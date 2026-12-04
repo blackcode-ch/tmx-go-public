@@ -183,6 +183,10 @@ var registry = []Info{
 	{
 		Name: model.HarnessShell, Label: "Shell", Modes: []model.Mode{model.ModeTerminal},
 	},
+	{
+		Name: model.HarnessLocal, Label: "Local model",
+		Modes: []model.Mode{model.ModeChat}, SystemPrompt: true,
+	},
 }
 
 // Get returns a harness by name ("" = claude).
@@ -292,7 +296,7 @@ func Statuses() []Status {
 	var out []Status
 	for _, i := range registry {
 		s := Status{Info: i, Installed: true, Structured: i.Supports(model.ModeChat)}
-		if i.Name != model.HarnessShell {
+		if len(i.commands) != 0 {
 			p, err := LookPath(i.Name, "")
 			s.Installed, s.Path = err == nil, p
 		}

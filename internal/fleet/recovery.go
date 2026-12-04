@@ -2,8 +2,9 @@ package fleet
 
 import (
 	"context"
-	"github.com/blackcode-ch/tmx-go/internal/model"
 	"time"
+
+	"github.com/blackcode-ch/tmx-go/internal/model"
 )
 
 // StartContext links daemon shutdown to startup recovery as well as normal service.
@@ -58,6 +59,7 @@ func (f *Fleet) Start() error {
 		}
 	}
 	toStart = f.bootOrderLocked(toStart)
+	f.goTracked(f.librarianLoop)
 	f.mu.Unlock()
 
 	for _, id := range toStart {

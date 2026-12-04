@@ -190,13 +190,16 @@ func (f *Fleet) prepareLaunchLocked(c Caller, req LaunchRequest) (model.Agent, e
 	}
 
 	if prof.Provider == model.FaeProvider {
-		if req.Harness != "" && req.Harness != prof.Harness {
-			return model.Agent{}, errf(KindInvalid, "the %s profile requires %s", prof.Slug, prof.Harness)
+		if req.Harness == "" {
+			req.Harness = prof.Harness
+		}
+		if req.Harness != prof.Harness && req.Harness != model.HarnessLocal {
+			return model.Agent{}, errf(KindInvalid, "the %s profile runs on %s or local", prof.Slug, prof.Harness)
 		}
 		if req.Account != "" && req.Account != prof.Account {
 			return model.Agent{}, errf(KindInvalid, "the %s profile requires account %s", prof.Slug, prof.Account)
 		}
-		req.Harness, req.Account = prof.Harness, prof.Account
+		req.Account = prof.Account
 	}
 	harness, mode, err := f.harnessModeLocked(req.Harness, req.Mode)
 	if err != nil {

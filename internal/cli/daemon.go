@@ -208,7 +208,7 @@ func cmdDaemon(e *env, args []string) (err error) {
 		Supervisor:           e.cfg.Supervisor,
 		Watch:                e.cfg.Watch,
 		FaeRuntimeContextCap: e.cfg.FaeRuntimeContextCap,
-		Store:                st, Paths: paths, Runners: runners(),
+		Store:                st, Paths: paths, Runners: runners(paths.Home, e.cfg.EffectiveLocalBaseURL()),
 		Machine: e.cfg.Machine, Version: config.Version, Workspace: e.cfg.Workspace,
 		FleetAuthorities: e.cfg.FleetAuthorities, FleetLead: e.cfg.FleetLead, Teammates: e.cfg.Teammates, AgentBypass: e.cfg.AgentBypass, AgentMachine: e.cfg.AgentMachine,
 		URL: e.cfg.URL(), ClaudeCommand: e.cfg.ClaudeCommand, HeadHarness: e.cfg.HeadHarness, UIProfile: e.cfg.UIProfile(),

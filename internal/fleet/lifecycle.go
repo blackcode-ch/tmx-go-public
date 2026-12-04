@@ -328,8 +328,15 @@ func (f *Fleet) startAgentOpts(id, prompt string, o startOpts) error {
 	f.tokens[r.token] = id
 	f.dropPhantomSessionLocked(r) // resume_fallback.go: nothing to resume yet
 	spec, err := f.specLocked(r, ext)
+	var generation string
+	if err == nil && r.a.Harness == model.HarnessLocal {
+		generation, err = f.st.NextRecoveryGeneration(id)
+	}
 	if err != nil {
 		f.deleteCodexGuardAuth(id)
+		if r.a.Harness == model.HarnessLocal {
+			f.revokeLocalAgentCredentialLocked(r)
+		}
 		r.a.State, r.a.Error = model.StateError, err.Error()
 		f.saveAgentLocked(r)
 		f.mu.Unlock()
@@ -360,22 +367,37 @@ func (f *Fleet) startAgentOpts(id, prompt string, o startOpts) error {
 		}
 		return errf(KindNotFound, "the agent was removed while starting")
 	}
+	if err == nil && r.a.Harness == model.HarnessLocal {
+		err = config.WriteSecret(f.localAgentCredential(id), r.token)
+	}
 	if err != nil {
 		f.deleteCodexGuardAuth(id)
+		if r.a.Harness == model.HarnessLocal {
+			f.revokeLocalAgentCredentialLocked(r)
+		}
 		r.a.State, r.a.Error = model.StateError, "start failed: "+err.Error()
 		f.appendLocked(r, model.TimelineEntry{Kind: model.EntryError, Text: r.a.Error, IsError: true})
 		f.saveAgentLocked(r)
 		f.mu.Unlock()
+		if proc != nil {
+			f.drainAndStop(id, proc)
+		}
 		return errf(KindInternal, "%s", r.a.Error)
 	}
 	r.proc, r.done = proc, make(chan struct{})
+	r.processGeneration = generation
+	r.instructionsDue = r.sessionConfirmed && r.a.Harness != model.HarnessLocal
+	if r.a.Harness == model.HarnessLocal {
+		r.a.SessionID = id // Fleet owns the native session; it follows the seat journal.
+		r.sessionConfirmed = true
+	}
 	r.procStarted = model.Now()
-	r.instructionsDue = r.sessionConfirmed // a resumed conversation: see instructionsLocked
 	r.a.PID = proc.PID()
 	f.saveAgentLocked(r)
 	done := r.done
 	stopNow := r.a.Desired == "stopped" // a stop came in while starting
-	f.goTracked(func() { f.consume(r, proc, done) })
+	origin := processRecoveryIdentity{generation: generation, session: r.a.SessionID}
+	f.goTracked(func() { f.consume(r, proc, done, origin) })
 	f.mu.Unlock()
 
 	if stopNow {
@@ -436,6 +458,9 @@ func (f *Fleet) stopProcessChecked(ctx context.Context, id string, keepDesired, 
 		}
 		if !r.starting && !r.hostUnknown && !r.hostStopping && !r.detaching {
 			f.deleteCodexGuardAuth(id)
+			if r.a.Harness == model.HarnessLocal {
+				f.revokeLocalAgentCredentialLocked(r)
+			}
 		}
 		f.saveAgentLocked(r)
 		f.mu.Unlock()

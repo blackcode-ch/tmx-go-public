@@ -120,6 +120,21 @@ func (f *Fleet) harnessSpecLocked(r *agentRec, spec runner.Spec) runner.Spec {
 	}
 	spec.SessionID = a.SessionID
 	switch a.Harness {
+	case model.HarnessLocal:
+		spec.LocalEffect = f.localEffect
+		if a.ProjectID != "" {
+			spec.LocalMemory = f.bindLocalMemory(a, spec.PermissionMode == "plan")
+		}
+		if prof.Provider == model.FaeProvider {
+			spec.LocalBaseURL = model.FaeBaseURL
+			spec.LocalOllamaTimings = true
+			spec.FaeRuntimeContextCap = f.opts.FaeRuntimeContextCap
+			spec.Model, _ = model.FaeModelName(a.Model)
+		} else if name, ok := model.BonsaiModelName(a.Model); ok {
+			spec.LocalBaseURL = model.BonsaiBaseURL
+			spec.LocalContextWindow = model.BonsaiContextWindow
+			spec.Model = name
+		}
 	case model.HarnessCodex:
 		spec.CodexFullAccess = a.CodexFullAccess && !prof.ReadOnly
 		spec.MCP = &runner.MCPServer{Command: f.opts.Executable, Args: []string{"mcp"}, EnvKeys: []string{EnvURL, EnvAgent, EnvToken}}
@@ -171,6 +186,9 @@ func (f *Fleet) withInstructions(id, prompt string) string {
 // or "" (not due yet); giving it clears the due flag. A harness that takes tmx's instructions
 // at launch gets only the short note of a resumed start (resumedNoteLocked).
 func (f *Fleet) instructionsLocked(r *agentRec) string {
+	if r.a.Harness == model.HarnessLocal {
+		return ""
+	}
 	if r.a.Harness == model.HarnessShell {
 		return ""
 	}
