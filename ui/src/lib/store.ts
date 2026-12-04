@@ -331,7 +331,7 @@ function monitorConnection() {
       void checkHealth();
     };
     const visible = () => { if (!document.hidden) wake(); };
-    const network = (navigator as Navigator & { connection?: EventTarget }).connection;
+    const network = (globalThis.navigator as (Navigator & { connection?: EventTarget }) | undefined)?.connection;
     window.addEventListener("online", wake);
     window.addEventListener("pageshow", wake);
     network?.addEventListener("change", wake);

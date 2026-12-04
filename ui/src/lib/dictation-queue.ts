@@ -175,8 +175,8 @@ export class DictationQueue {
             if (!clip.blocked) clip.error = undefined;
           } catch (e) {
             const status = (e as { status?: number })?.status;
-            const retryable = status === undefined || status === 0 || status === 408
-              || status === 502 || status === 503 || status === 504;
+            const retryable = (status ?? 0) === 0 || status === 408 || status === 423
+              || (status !== undefined && status >= 500);
             const recovering = !!clip.transcriptId || !!clip.recoveringReceipt;
             if (generation !== this.generation) return;
             if (!recovering && retryable && this.requests.receipt) {
