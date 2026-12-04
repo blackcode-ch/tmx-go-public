@@ -102,7 +102,13 @@ func emptyComposer(text string, h model.Harness) bool {
 					continue
 				}
 				// A known status footer must immediately follow the empty box.
-				return len(lines)-j <= 2 && codexFooter.MatchString(line)
+				if !codexFooter.MatchString(line) {
+					return false
+				}
+				// A long working path or thread title can wrap before Codex's
+				// shortcut and warning row.
+				rows := len(lines) - j
+				return rows <= 2 || rows <= 4 && strings.Contains(lines[len(lines)-1], "? for shortcuts")
 			}
 			return false
 		}

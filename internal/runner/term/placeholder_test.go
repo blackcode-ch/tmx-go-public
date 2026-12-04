@@ -10,17 +10,19 @@ import (
 
 func TestCodexIdlePlaceholderRepairsWorkingState(t *testing.T) {
 	for _, tc := range []struct {
-		name, style string
-		want        model.AgentState
+		name, style, footer string
+		want                model.AgentState
 	}{
-		{"placeholder", "\x1b[2m", model.StateIdle},
-		{"typed draft with the same text", "", model.StateWorking},
+		{"placeholder", "\x1b[2m", "gpt-6-astra medium · ~\\work", model.StateIdle},
+		{"typed draft with the same text", "", "gpt-6-astra medium · ~\\work", model.StateWorking},
+		{"wrapped footer", "\x1b[2m", "GPT-6.2-Sol default · ~\\workspace\\qa · Calculate\r\n  1+2\r\n  ← for agents · ? for shortcuts  ⚠ 1 warning · f2 to view", model.StateIdle},
+		{"wrapped footer with a typed draft", "", "GPT-6.2-Sol default · ~\\workspace\\qa · Calculate\r\n  1+2\r\n  ← for agents · ? for shortcuts  ⚠ 1 warning · f2 to view", model.StateWorking},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p, _ := newGuardedTestProcess(t)
 			p.w.info, _ = harness.Get(model.HarnessCodex)
 			p.state = model.StateWorking
-			p.w.scr.Write([]byte("› " + tc.style + "Ask Codex to do anything\x1b[0m\r\n\r\n  gpt-6-astra medium · ~\\work"))
+			p.w.scr.Write([]byte("› " + tc.style + "Ask Codex to do anything\x1b[0m\r\n\r\n  " + tc.footer))
 			p.w.idleSince = time.Now().Add(-idleHold)
 			p.w.evaluate()
 			if p.state != tc.want {
