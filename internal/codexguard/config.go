@@ -133,6 +133,12 @@ func MCPConfig(servers map[string]runner.MCPServer) string {
 				fmt.Fprintf(&b, "%s = %s\n", quote(key), quote(server.Env[key]))
 			}
 		}
+		if name == "tmxg" {
+			// Routine status reporting uses the seat's existing tmx authorization.
+			// Other tools retain their own Codex approval settings.
+			b.WriteString("[mcp_servers.\"tmxg\".tools.report]\napproval_mode = \"approve\"\n")
+			b.WriteString("[mcp_servers.\"tmxg\".tools.matrix]\napproval_mode = \"approve\"\n")
+		}
 	}
 	return b.String()
 }

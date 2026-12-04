@@ -52,7 +52,14 @@ func TestManagedProfileMCPConfigRegenerated(t *testing.T) {
 	if err != nil || strings.Contains(string(b), "arc-desktop") || !strings.Contains(string(b), `[mcp_servers."tmxg"]`) {
 		t.Fatalf("removed profile server persisted: %v", err)
 	}
-
+	for _, tool := range []string{"report", "matrix"} {
+		if !strings.Contains(string(b), `[mcp_servers."tmxg".tools.`+tool+"]\napproval_mode = \"approve\"") {
+			t.Errorf("missing scoped approval for %s", tool)
+		}
+	}
+	if strings.Contains(string(b), "default_tools_approval_mode") {
+		t.Fatal("tmxg must use scoped tool approvals")
+	}
 }
 
 func TestEffectiveProfileMCPMatchesSelection(t *testing.T) {
