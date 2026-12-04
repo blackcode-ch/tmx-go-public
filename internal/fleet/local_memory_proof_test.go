@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	"github.com/blackcode-ch/tmx-go/internal/config"
+	"github.com/blackcode-ch/tmx-go/internal/hiddenexec"
 	"github.com/blackcode-ch/tmx-go/internal/model"
 	"github.com/blackcode-ch/tmx-go/internal/runner"
 	"github.com/blackcode-ch/tmx-go/internal/runner/fake"
@@ -73,7 +73,7 @@ func TestNativeMemoryRestart(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	for _, stage := range []string{"teach", "recall"} {
-		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^"+memoryGateName+"$", "-test.v")
+		cmd := hiddenexec.CommandContext(ctx, os.Args[0], "-test.run=^"+memoryGateName+"$", "-test.v")
 		cmd.Env = append(os.Environ(), "TMX_MEMORY_PROOF_STAGE="+stage, "TMX_MEMORY_PROOF_HOME="+home, "TMX_MEMORY_PROOF_ENDPOINT="+server.URL+"/v1")
 		output, err := cmd.CombinedOutput()
 		if err != nil {

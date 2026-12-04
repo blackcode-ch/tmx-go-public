@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/blackcode-ch/tmx-go/internal/config"
+	"github.com/blackcode-ch/tmx-go/internal/hiddenexec"
 	"github.com/blackcode-ch/tmx-go/internal/model"
 	"github.com/blackcode-ch/tmx-go/internal/runner"
 	"github.com/blackcode-ch/tmx-go/internal/runner/fake"
@@ -44,7 +45,7 @@ func TestLocalHarnessRestartDrill(t *testing.T) {
 	defer cancel()
 	start := func(stage string) (*exec.Cmd, *bytes.Buffer) {
 		t.Helper()
-		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestLocalHarnessRestartDrill$")
+		cmd := hiddenexec.CommandContext(ctx, os.Args[0], "-test.run=^TestLocalHarnessRestartDrill$")
 		cmd.Env = append(os.Environ(), "TMX_LOCAL_DRILL_STAGE="+stage, "TMX_LOCAL_DRILL_HOME="+home, "TMX_LOCAL_DRILL_ENDPOINT="+server.URL+"/v1")
 		log := new(bytes.Buffer)
 		cmd.Stdout, cmd.Stderr = log, log
