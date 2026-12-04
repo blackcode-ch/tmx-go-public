@@ -80,6 +80,22 @@ func within(t *testing.T, d time.Duration, what string, fn func()) {
 // menuScreen is a permission menu as Claude draws it.
 const menuScreen = "\u2500\u2500\u2500\u2500\r\nBash command\r\n  rm -rf build\r\nDo you want to proceed?\r\n❯ 1. Yes\r\n  2. No\r\n"
 
+func TestManagedKeyAdmitsEnterAndPreservesApprovalGate(t *testing.T) {
+	p, tty := newGuardedTestProcess(t)
+	close(tty.release)
+	if err := p.WriteManagedKey([]byte{'\r'}); err != nil {
+		t.Fatal(err)
+	}
+	<-tty.entered
+	if got := <-tty.writes; !bytes.Equal(got, []byte{'\r'}) {
+		t.Fatalf("terminal received %q", got)
+	}
+	p.w.scr.Write([]byte(menuScreen))
+	if err := p.WriteManagedKey([]byte{'\r'}); err != runner.ErrApprovalPending {
+		t.Fatalf("approval key returned %v", err)
+	}
+}
+
 // TestGuardedWriteRefusesTransitionLandingBeforeTheWrite is the reviewer's repro: a fake
 // process (here, the detector goroutine standing in for the watcher's own evaluate/menuLocked)
 // inserts a pending transition right before the underlying Write. guardedWrite checks under the

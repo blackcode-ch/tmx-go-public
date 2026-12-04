@@ -464,21 +464,26 @@ func (w *watcher) answer(id string, d runner.Decision) error {
 // either lands before the check (the key is refused) or after the key was written, never
 // between the two.
 func (w *watcher) guardedWrite(b []byte, owner bool) error {
+	return w.writeWithAuthority(b, owner, false)
+}
+
+func (w *watcher) writeWithAuthority(b []byte, owner, managed bool) error {
 	w.inputMu.Lock()
 	defer w.inputMu.Unlock()
 	p := w.p
 	menuNow := false
 	if !owner {
-		if !runner.NonOwnerKey(b) {
+		if !managed && !runner.NonOwnerKey(b) {
 			return runner.ErrOwnerOnly
 		}
-		menuNow = w.classify().State.Menu()
+		state := w.classify().State
+		menuNow = state.Menu() && (!managed || state == screen.Approval || state == screen.Trust || state == screen.Locked)
 	}
 	p.mu.Lock()
 	if owner {
 		w.humanInputAt = time.Now()
 	}
-	if !owner && (menuNow || w.pending != nil || w.candN > 0) {
+	if !owner && (menuNow || w.pending != nil || (!managed && w.candN > 0)) {
 		p.mu.Unlock()
 		return runner.ErrApprovalPending
 	}

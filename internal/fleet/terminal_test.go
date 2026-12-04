@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/blackcode-ch/tmx-go/internal/model"
+	"github.com/blackcode-ch/tmx-go/internal/runner"
 	"github.com/blackcode-ch/tmx-go/internal/runner/fake"
 )
 
@@ -146,6 +147,42 @@ func TestAgentKeysAreInterruptsOnly(t *testing.T) {
 	}
 	if got := string(p.Written()); got != "\x1b\x03\x1b[B\r\x1b[Z" {
 		t.Fatalf("written %q", got)
+	}
+}
+
+type managedKeyProbe struct {
+	runner.Process
+	written []byte
+}
+
+func (p *managedKeyProbe) WriteManagedKey(key []byte) error {
+	p.written = append(p.written, key...)
+	return nil
+}
+
+func TestLocalHeadAndDesignatedWatchdogCanSendManagedKeys(t *testing.T) {
+	_, f, lead, worker, proc := typeTextLead(t)
+	probe := &managedKeyProbe{Process: proc}
+	f.mu.Lock()
+	f.agents[worker.ID].proc = probe
+	f.mu.Unlock()
+	defer func() {
+		f.mu.Lock()
+		f.agents[worker.ID].proc = proc
+		f.mu.Unlock()
+	}()
+	if err := f.SendKeys(lead, worker.ID, "enter"); KindOf(err) != KindForbidden {
+		t.Fatalf("unassigned lead returned %v", err)
+	}
+	if err := f.SendKeys(AgentCaller(f.HeadID()), worker.ID, "down 1 y enter"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMXG_UNSTICK_WATCHDOG_AGENT_ID", lead.AgentID)
+	if err := f.SendKeys(lead, worker.ID, "up n enter"); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(probe.written); got != "\x1b[B1y\r\x1b[An\r" {
+		t.Fatalf("managed keys received %q", got)
 	}
 }
 
