@@ -537,7 +537,7 @@ func (w *watcher) pumpMail() {
 	input := w.queued[0]
 	// OpenCode needs a mounted composer. Claude's first launch prompt needs
 	// positive evidence that startup has finished before the paste/Enter pair.
-	if !w.ready && (w.info.Name == model.HarnessOpenCode || input.launchPrompt) {
+	if !w.ready && (w.info.Name == model.HarnessOpenCode || w.info.Name == model.HarnessCodex || input.launchPrompt) {
 		w.p.mu.Unlock()
 		return
 	}
@@ -662,6 +662,9 @@ func (w *watcher) dismissMailMenu(input mailInput) bool {
 	if d := w.classify(); d.State == screen.Idle || d.State == screen.Working {
 		w.clearMailMenu()
 		return true
+	}
+	if w.info.Name == model.HarnessCodex {
+		return false // a queued message must not cancel a Codex menu
 	}
 	w.mailStage(input, "menu_escape")
 	if err := w.p.write([]byte{0x1b}); err != nil {

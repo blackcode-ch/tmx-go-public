@@ -4,8 +4,32 @@ import (
 	"testing"
 	"time"
 
+	"github.com/blackcode-ch/tmx-go/internal/harness"
 	"github.com/blackcode-ch/tmx-go/internal/model"
 )
+
+func TestCodexStartupMailWaitsForComposerWithoutDismissal(t *testing.T) {
+	p, pty := settleTestProcess(t)
+	p.w.info, _ = harness.Get(model.HarnessCodex)
+	p.w.info.SubmitDelay = time.Millisecond
+	p.state, p.w.ready = model.StateStarting, false
+	close(pty.release)
+	drainOwnerWritesStarted(p, pty)
+	p.w.scr.Write([]byte("\x1b[2J\x1b[HStarting Codex"))
+	if err := p.SendMail("hello", []string{"first"}); err != nil {
+		t.Fatal(err)
+	}
+	p.w.scr.Write([]byte("\x1b[2J\x1b[HTrust this folder?\r\n› 1. Trust and continue\r\n  2. Open restricted"))
+	p.w.evaluate()
+	noOwnerWrite(t, pty)
+	p.w.scr.Write([]byte("\x1b[2J\x1b[H› \x1b[2mAsk Codex to do anything\x1b[0m\r\n\r\n  GPT-6.2-Sol default · ~\\work"))
+	p.w.idleSince = time.Now().Add(-time.Second)
+	p.w.evaluate()
+	expectOwnerWrite(t, pty, "hello")
+	expectOwnerWrite(t, pty, "\r")
+	finishOwnerSubmission(t, p)
+	noOwnerWrite(t, pty)
+}
 
 func TestClaudeLaunchPromptWaitsForComposerThenSubmitsOnce(t *testing.T) {
 	p, pty := settleTestProcess(t)

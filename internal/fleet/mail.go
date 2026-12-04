@@ -403,6 +403,12 @@ func (f *Fleet) tryDeliver(id string) {
 		return
 	}
 	if msgs[0].From == model.Owner && isHead(r) && (r.a.State == model.StateWorking || r.a.State == model.StateWaiting) {
+		if terminal && r.a.Harness == model.HarnessCodex && r.a.State == model.StateWaiting {
+			// Esc can dismiss Codex's startup permission screen. The next
+			// observed idle prompt will release the queued owner mail.
+			f.mu.Unlock()
+			return
+		}
 		proc := r.proc
 		if r.ownerMailInterrupt == proc || r.ownerMailTurn == proc {
 			f.mu.Unlock()
