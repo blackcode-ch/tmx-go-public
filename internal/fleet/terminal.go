@@ -3,6 +3,7 @@ package fleet
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -171,7 +172,7 @@ func (f *Fleet) agentTypeText(c Caller, idOrName, text string, submit bool) erro
 		return errf(KindForbidden, "text starting with %q is a command for the agent's tool; only the owner can type that (send a message instead)", text[:1])
 	}
 	f.mu.Lock()
-	r, proc, err := f.agentInputTargetLocked(c, idOrName)
+	r, proc, err := f.agentInputTargetLocked(c, idOrName, false)
 	if err != nil {
 		f.mu.Unlock()
 		return err
@@ -191,13 +192,15 @@ func (f *Fleet) agentTypeText(c Caller, idOrName, text string, submit bool) erro
 // a running harness TUI in terminal mode (runner/term's watcher reads its screen and gates
 // input). A shell is the owner's alone: what is typed into it runs, with no guard and no
 // approval. A chat agent has no terminal; it takes mail.
-func (f *Fleet) agentInputTargetLocked(c Caller, idOrName string) (*agentRec, runner.Process, error) {
+func (f *Fleet) agentInputTargetLocked(c Caller, idOrName string, watchdog bool) (*agentRec, runner.Process, error) {
 	r, err := f.resolveLocked(idOrName)
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := f.authorizeActLocked(c, r); err != nil {
-		return nil, nil, err
+	if !watchdog || c.AgentID == r.a.ID {
+		if err := f.authorizeActLocked(c, r); err != nil {
+			return nil, nil, err
+		}
 	}
 	if r.a.Harness == model.HarnessShell {
 		return nil, nil, errf(KindForbidden, "only the owner can type into a shell")
@@ -224,27 +227,34 @@ func (f *Fleet) agentInputTargetLocked(c Caller, idOrName string) (*agentRec, ru
 
 // SendKeys presses one or more keys in an agent's terminal: named keys (enter, esc, ctrl+c,
 // up, down, shift+tab, ...) or single characters, space-separated (fleet control's "keys").
-// The owner may press any. A head or lead only esc and ctrl+c (runner.NonOwnerKey), into a
-// harness's TUI in terminal mode, and not while a menu is on its screen: every other key can
-// answer a menu, cycle the TUI's permission mode (shift+tab) or recall a command from history.
+// The local head and configured watchdog may drive a managed terminal without owner authority.
+// Other local callers retain the interrupt-only path.
 func (f *Fleet) SendKeys(c Caller, idOrName, keys string) error {
 	seqs, err := screen.Keys(keys)
 	if err != nil {
 		return errf(KindInvalid, "%s", err)
 	}
 	var proc runner.Process
+	var managed bool
 	if c.Owner || c.Peer != "" {
 		if proc, err = f.procForWriteAct(c, idOrName); err != nil {
 			return err
 		}
 	} else {
-		for i, seq := range seqs {
-			if !runner.NonOwnerKey(seq) {
-				return errf(KindForbidden, "an agent may press only esc and ctrl+c; only the owner can press %q", strings.Fields(keys)[i])
+		f.mu.Lock()
+		actor := f.agents[c.AgentID]
+		local := c.AgentID != "" && c == AgentCaller(c.AgentID) && actor != nil
+		watchdog := local && c.AgentID == os.Getenv("TMXG_UNSTICK_WATCHDOG_AGENT_ID")
+		managed = local && (isHead(actor) || watchdog)
+		if !managed {
+			for _, seq := range seqs {
+				if !runner.NonOwnerKey(seq) {
+					f.mu.Unlock()
+					return errf(KindForbidden, "this caller may press only esc and ctrl+c")
+				}
 			}
 		}
-		f.mu.Lock()
-		r, p, err := f.agentInputTargetLocked(c, idOrName)
+		r, p, err := f.agentInputTargetLocked(c, idOrName, watchdog)
 		if err == nil {
 			f.appendLocked(r, model.TimelineEntry{Kind: model.EntrySystem,
 				Text: fmt.Sprintf("%s pressed %s", f.nameOfLocked(c.AgentID), strings.Join(strings.Fields(keys), " "))})
@@ -259,7 +269,17 @@ func (f *Fleet) SendKeys(c Caller, idOrName, keys string) error {
 	// menu gate and a shell's owner-only refusal): never a peer, even though it may press any
 	// key, unlike a head or lead agent (go-reviewer-o, #161 review).
 	for _, seq := range seqs {
-		if err := proc.Write(seq, c.Owner); err != nil {
+		var err error
+		if managed {
+			writer, ok := proc.(interface{ WriteManagedKey([]byte) error })
+			if !ok {
+				return errf(KindForbidden, "this terminal does not support managed keys")
+			}
+			err = writer.WriteManagedKey(seq)
+		} else {
+			err = proc.Write(seq, c.Owner)
+		}
+		if err != nil {
 			return writeActErr(err, idOrName)
 		}
 	}

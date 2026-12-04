@@ -422,6 +422,15 @@ func (p *process) Write(b []byte, owner bool) error {
 	return p.write(b)
 }
 
+// WriteManagedKey is the node-local head/watchdog path for a parsed terminal key.
+// It cannot act on a shell or consume an owner approval.
+func (p *process) WriteManagedKey(b []byte) error {
+	if p.w == nil {
+		return runner.ErrOwnerOnly
+	}
+	return p.w.writeWithAuthority(b, false, true)
+}
+
 func (p *process) write(b []byte) error {
 	p.wmu.Lock()
 	defer p.wmu.Unlock()
