@@ -111,15 +111,19 @@ test("connect a phone: one scan and the owner PIN", { timeout: 5 * 60_000 }, asy
     await second.page.goto(made.pairing.url);
     await second.page.getByRole("heading", { name: "Scan a new code" }).waitFor({ timeout: 20_000 });
 
-    // ---- the phone cannot reach the computer: tmx's own screen, also on a cold open ----
+    // A cold offline launch shows reconnect progress, then reloads status automatically.
     await phone.page.waitForFunction(() => navigator.serviceWorker?.controller != null, null, { timeout: 30_000 });
     await phone.context.setOffline(true);
     await phone.page.reload();
-    const unavailable = phone.page.getByText("Tiamatrix lost its connection to its program", { exact: true });
-    await unavailable.waitFor({ timeout: 60_000 });
-    await phone.page.getByRole("button", { name: "Reconnect after restarting Tiamatrix" }).waitFor();
+    const reconnecting = phone.page.getByRole("status").filter({ hasText: "Reconnecting…" });
+    await reconnecting.waitFor({ timeout: 60_000 });
+    const freshStatus = phone.page.waitForResponse(
+      response => new URL(response.url()).pathname === "/api/snapshot" && response.ok(),
+      { timeout: 60_000 },
+    );
     await phone.context.setOffline(false);
-    await unavailable.waitFor({ state: "detached", timeout: 60_000 });
+    await freshStatus;
+    await reconnecting.waitFor({ state: "detached", timeout: 60_000 });
 
     assert.deepEqual(phone.errors, [], "no page errors on the phone");
     assert.deepEqual(owner.errors, [], "no page errors at the computer");

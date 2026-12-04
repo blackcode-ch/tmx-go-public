@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
 import { launchBrowser, openPage, signIn, startDaemon } from "./harness.mjs";
 
 test("daemon restart preserves open forms and waits for fresh status", { timeout: 120_000 }, async () => {
@@ -11,18 +10,17 @@ test("daemon restart preserves open forms and waits for fresh status", { timeout
     browser = await launchBrowser();
     const { page, errors } = await openPage(browser, { origin: daemon.url });
     const { page: settings } = await openPage(browser, { origin: daemon.url });
-    await page.exposeFunction("restartScratchDaemon", async () => { restartedPid = await daemon.restart(); });
     await page.addInitScript(({ url, token }) => {
       window.runtime = {};
       window.go = { desktop: { App: {
         Config: async () => ({ url, token, platform: "windows" }),
-        RestartDaemon: () => window.restartScratchDaemon(),
       } } };
     }, { url: daemon.url, token: daemon.token });
     const snapshot = await daemon.api("GET", "/api/snapshot");
     await page.goto(daemon.url + "/#/agents/" + snapshot.head.id + "/conversation");
     const draft = page.getByRole("textbox", { name: /^Message / });
     await draft.fill("half a chat message");
+    const composer = await draft.elementHandle();
     await page.getByRole("button", { name: "New agent", exact: true }).click();
     const form = page.getByRole("dialog", { name: "New agent", exact: true });
     await form.getByRole("textbox", { name: "Name", exact: true }).fill("draft-agent");
@@ -41,29 +39,24 @@ test("daemon restart preserves open forms and waits for fresh status", { timeout
     assert.notEqual(daemon.port, 8797);
     const killedPid = await daemon.kill();
     assert.throws(() => process.kill(killedPid, 0), { code: "ESRCH" });
-    const outage = (p) => p.getByRole("dialog", { name: "Tiamatrix lost its connection to its program" });
-    await delay(1000);
-    assert.equal(await outage(page).count(), 0, "short disconnects use the grace period");
+    const reconnecting = (p) => p.locator('[role="status"]').filter({ hasText: "Reconnecting…" }).first();
+    await Promise.all([reconnecting(page).waitFor(), reconnecting(settings).waitFor()]);
     assert.equal(await form.getByRole("textbox", { name: "Name", exact: true }).inputValue(), "draft-agent");
-    await outage(page).waitFor();
-    await outage(settings).waitFor();
-    for (const route of ["/settings", "/settings?section=peer-to-peer", "/usage", "/companion", "/whatsapp", "/settings?section=voice"]) {
-      await settings.evaluate((route) => { location.hash = "#" + route; }, route);
-      assert.equal(await settings.getByRole("dialog").count(), 1);
-      assert.equal(await settings.getByRole("button").count(), 1);
-    }
-    await settings.evaluate(() => { location.hash = "#/settings?section=peer-to-peer"; });
-    await delay(9000);
+    assert.equal(await composer.evaluate(element => element.isConnected), true, "the chat stays mounted");
+    assert.equal(await composer.inputValue(), "half a chat message");
+    await settings.getByRole("dialog", { name: "Connect a phone" }).waitFor();
 
     // The fresh peer reading is held back to prove that a prior switch does not leak through.
     let releasePeers;
     const allowPeers = new Promise(resolve => { releasePeers = resolve; });
     await settings.route("**/api/p2p", async (route) => { await allowPeers; await route.continue(); });
     try {
-      await outage(page).getByRole("button", { name: "Restart it", exact: true }).click();
-      await outage(page).waitFor({ state: "detached" });
-      await outage(settings).waitFor({ state: "detached" });
+      restartedPid = await daemon.restart();
       assert.notEqual(restartedPid, killedPid);
+      await Promise.all([
+        reconnecting(page).waitFor({ state: "detached" }),
+        reconnecting(settings).waitFor({ state: "detached" }),
+      ]);
       assert.equal(await form.getByRole("textbox", { name: "Name", exact: true }).inputValue(), "draft-agent");
       await form.getByRole("button", { name: "Close", exact: true }).click();
       assert.equal(await draft.inputValue(), "half a chat message");
