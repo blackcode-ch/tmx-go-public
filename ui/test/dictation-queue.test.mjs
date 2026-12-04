@@ -8,6 +8,57 @@ class Disk {
  async remove(id){this.rows.delete(id);}
 }
 const clip=(id='first')=>({id,scope:'computer',target:{id:'chat:a'},data:'audio',created:1});
+
+test('a lost upload retries the same ID and audio after a missing receipt', async () => {
+  const disk = new Disk();
+  const uploads = [];
+  const delivered = [];
+  const queue = new DictationQueue(disk, {
+    transcribe: async ({ id, data }) => {
+      uploads.push({ id, data });
+      if (uploads.length === 1) throw new Error('network disconnected');
+      return { text: 'recovered' };
+    },
+    receipt: async () => { throw Object.assign(new Error('missing'), { status: 404 }); },
+  });
+  const flush = () => queue.flush('computer', item => { delivered.push(item.text); return true; });
+  await queue.enqueue(clip());
+  await flush();
+  await flush();
+  const [waiting] = await disk.list();
+  assert.equal(waiting.data, 'audio');
+  await flush();
+  assert.equal(uploads.length, 1, 'retry is paced');
+  await disk.put({ ...waiting, retryAt: 0 });
+  await flush();
+  assert.deepEqual(uploads, [{ id: 'first', data: 'audio' }, { id: 'first', data: 'audio' }]);
+  assert.deepEqual(delivered, ['recovered']);
+  assert.deepEqual(await disk.list(), []);
+});
+
+test('a lost response polls a slow accepted receipt without reuploading', async () => {
+  const disk = new Disk();
+  let uploads = 0;
+  let lookups = 0;
+  const delivered = [];
+  const queue = new DictationQueue(disk, {
+    transcribe: async () => { uploads++; throw new Error('response lost'); },
+    receipt: async () => ++lookups === 1 ? { pending: true } : { text: 'recovered' },
+  });
+  const flush = () => queue.flush('computer', item => { delivered.push(item.text); return true; });
+  await queue.enqueue(clip());
+  await flush();
+  await flush();
+  const [waiting] = await disk.list();
+  assert.equal(waiting.data, '');
+  assert.ok(waiting.pendingUntil > Date.now() + 180_000);
+  await disk.put({ ...waiting, retryAt: 0 });
+  await flush();
+  await flush();
+  assert.equal(uploads, 1);
+  assert.deepEqual(delivered, ['recovered']);
+  assert.deepEqual(await disk.list(), []);
+});
 for(const failure of [422,401,502,0,'empty','poll']) test(`failure ${failure} is deleted and three later clips arrive in order`,async()=>{
  const disk=new Disk(), notices=[], inserted=[];
  const q=new DictationQueue(disk,{

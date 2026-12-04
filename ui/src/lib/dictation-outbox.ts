@@ -34,7 +34,7 @@ async function saveRecovery(clip: QueuedDictation) {
   await recovery.put({ id, scope, target, data, language, created, capture, reason: "Transcription was interrupted. Play or retry this recording." });
 }
 
-async function request<T>(scope: string, method: string, path: string, body?: unknown): Promise<T> {
+async function request<T>(scope: string, method: string, path: string, body?: unknown, timeout = 150_000): Promise<T> {
   const t = useStore.getState().transport;
   if (!t || t.baseURL !== scope) throw new Error("Not connected to this recording's computer yet.");
   if (useStore.getState().status === "locked") throw Object.assign(new Error("The phone is locked."), { status: 423 });
@@ -42,7 +42,7 @@ async function request<T>(scope: string, method: string, path: string, body?: un
   try {
     return await Promise.race([
       t.request<T>(method, path, body),
-      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("Transcription timed out.")), 150_000); }),
+      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("Transcription timed out.")), timeout); }),
     ]);
   } finally { clearTimeout(timer); }
 }
@@ -52,6 +52,7 @@ const queue = new DictationQueue(storage, {
     data: c.data, ...(c.language ? { language: c.language } : {}), ...(c.capture ? { capture: c.capture } : {}),
   }),
   transcript: (id, c) => request(c.scope, "GET", `/api/transcripts/${encodeURIComponent(id)}`),
+  receipt: c => request(c.scope, "GET", `/api/transcribe/receipts/${encodeURIComponent(c.requestId ?? c.id)}`, undefined, 5000),
 }, clip => {
   useDictationOutbox.setState(s => ({ notices: { ...s.notices, [clip.target.id]: clip } }));
 }, async clip => {

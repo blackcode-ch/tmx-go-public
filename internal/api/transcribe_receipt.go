@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -62,8 +63,32 @@ type transcriptionReceipt struct {
 // The owner-only wrapper must run first. Audio is spooled privately and removed, never
 // retained in the receipt. Use the same Idempotency-Key and identical body on retries.
 func (s *Server) transcribeReceipt(next http.HandlerFunc) http.HandlerFunc {
+	post, _ := s.transcribeReceipts(next)
+	return post
+}
+
+func (s *Server) transcribeReceipts(next http.HandlerFunc) (http.HandlerFunc, http.HandlerFunc) {
 	var mu sync.Mutex
 	receipts := map[string]*transcriptionReceipt{}
+	lookup := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		mu.Lock()
+		receipt := receipts[r.PathValue("id")]
+		if receipt == nil || (!receipt.finished.IsZero() && time.Since(receipt.finished) >= transcriptionReceiptTTL) {
+			mu.Unlock()
+			writeError(w, http.StatusNotFound, "transcription receipt not found")
+			return
+		}
+		if receipt.finished.IsZero() {
+			mu.Unlock()
+			writeJSON(w, http.StatusAccepted, map[string]bool{"pending": true})
+			return
+		}
+		mu.Unlock()
+		w.Header().Set("Content-Type", receipt.contentType)
+		w.WriteHeader(receipt.code)
+		_, _ = w.Write(receipt.body)
+	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		defer r.Body.Close()
 		key := r.Header.Get("Idempotency-Key")
@@ -141,6 +166,12 @@ func (s *Server) transcribeReceipt(next http.HandlerFunc) http.HandlerFunc {
 		receipts[key] = receipt
 		mu.Unlock()
 		r.Body = io.NopCloser(f)
+		if r.URL.Query().Get("request_id") != "" {
+			// Once the upload is accepted, a lost client connection must not cancel its result.
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 3*time.Minute)
+			defer cancel()
+			r = r.WithContext(ctx)
+		}
 		rr := &transcriptionResponse{header: make(http.Header)}
 		func() {
 			defer func() {
@@ -173,5 +204,5 @@ func (s *Server) transcribeReceipt(next http.HandlerFunc) http.HandlerFunc {
 		w.Header().Set("Content-Type", receipt.contentType)
 		w.WriteHeader(receipt.code)
 		_, _ = w.Write(receipt.body)
-	}
+	}, lookup
 }
