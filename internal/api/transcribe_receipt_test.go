@@ -1,12 +1,56 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
 )
+
+func TestTranscriptionReceiptLookupSurvivesClientDisconnect(t *testing.T) {
+	started, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	post, lookup := (&Server{}).transcribeReceipts(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		close(started)
+		<-release
+		if r.Context().Err() != nil {
+			writeError(w, http.StatusServiceUnavailable, "client cancelled")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"text": "recovered"})
+	})
+	read := func() *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", "/api/transcribe/receipts/device-clip", nil)
+		r.SetPathValue("id", "device-clip")
+		w := httptest.NewRecorder()
+		lookup(w, r)
+		return w
+	}
+	if w := read(); w.Code != http.StatusNotFound {
+		t.Fatalf("lookup before upload: %d", w.Code)
+	}
+	r := receiptRequest("", "audio", "application/json")
+	r.URL.RawQuery = "request_id=device-clip"
+	ctx, cancel := context.WithCancel(r.Context())
+	go func() {
+		defer close(done)
+		post(httptest.NewRecorder(), r.WithContext(ctx))
+	}()
+	<-started
+	cancel()
+	pending := read()
+	close(release)
+	<-done
+	if pending.Code != http.StatusAccepted || !strings.Contains(pending.Body.String(), `"pending":true`) {
+		t.Fatalf("lookup during inference: %d %s", pending.Code, pending.Body.String())
+	}
+	if w := read(); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "recovered") || calls.Load() != 1 {
+		t.Fatalf("lookup after reconnect: %d %s, inference calls=%d", w.Code, w.Body.String(), calls.Load())
+	}
+}
 
 func receiptRequest(key, body, ct string) *http.Request {
 	r := httptest.NewRequest("POST", "/api/transcribe", strings.NewReader(body))

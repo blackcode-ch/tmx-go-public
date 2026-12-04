@@ -288,6 +288,7 @@ const health = new StreamHealth();
 let monitorTimer: ReturnType<typeof setInterval> | undefined;
 let lastHealthAt = 0;
 let checkingHealth = false;
+let reconnectInFlight = false;
 let monitorCleanup: (() => void) | undefined;
 
 function streamLost() {
@@ -322,11 +323,25 @@ function monitorConnection() {
   monitorTimer = setInterval(tick, 5000);
   // Mobile browsers suspend timers while locked. Recheck immediately on return.
   if (typeof window !== "undefined") {
-    const online = () => { tick(); retryNow(); void checkHealth(); };
-    const visible = () => { if (!document.hidden) { tick(); void checkHealth(); } };
-    window.addEventListener("online", online);
+    const wake = () => {
+      const { status } = get();
+      if (status === "locked" || status === "unauthorized") return;
+      tick();
+      if (get().conn !== "open") retryNow();
+      void checkHealth();
+    };
+    const visible = () => { if (!document.hidden) wake(); };
+    const network = (globalThis.navigator as (Navigator & { connection?: EventTarget }) | undefined)?.connection;
+    window.addEventListener("online", wake);
+    window.addEventListener("pageshow", wake);
+    network?.addEventListener("change", wake);
     document.addEventListener("visibilitychange", visible);
-    monitorCleanup = () => { window.removeEventListener("online", online); document.removeEventListener("visibilitychange", visible); };
+    monitorCleanup = () => {
+      window.removeEventListener("online", wake);
+      window.removeEventListener("pageshow", wake);
+      network?.removeEventListener("change", wake);
+      document.removeEventListener("visibilitychange", visible);
+    };
   }
 }
 
@@ -348,6 +363,7 @@ export async function start(t: Transport) {
     set({ status: get().status === "ready" ? "ready" : "offline", statusMessage: (e as Error).message });
   }
   monitorConnection();
+  attempt = 0;
   connect();
 }
 
@@ -373,26 +389,34 @@ function connect() {
 
 function scheduleReconnect() {
   clearTimeout(retryTimer);
-  const delay = Math.min(10_000, 400 * 2 ** attempt) * (0.8 + Math.random() * 0.4);
+  const delay = attempt === 0 ? 0 : Math.min(4000, 400 * 2 ** (attempt - 1)) * (0.8 + Math.random() * 0.4);
   attempt++;
   retryTimer = setTimeout(async () => {
     const t = get().transport;
-    if (!t) return;
-    if (get().status !== "ready") {
-      try {
-        applySnapshot(await bounded(t.request<Snapshot>("GET", snapshotPath())));
-      } catch (e) {
-        if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
-          set({ status: "unauthorized", statusMessage: e.message });
-          return;
-        }
-        if (e instanceof ApiError && e.status === 423) {
-          set({ status: "locked", statusMessage: "" }); // unlocking calls retryNow()
-          return;
+    if (!t || reconnectInFlight) return;
+    reconnectInFlight = true;
+    try {
+      if (get().status !== "ready") {
+        try {
+          const snap = await bounded(t.request<Snapshot>("GET", snapshotPath()));
+          if (t !== get().transport) return;
+          applySnapshot(snap);
+        } catch (e) {
+          if (t !== get().transport) return;
+          if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
+            set({ status: "unauthorized", statusMessage: e.message });
+            return;
+          }
+          if (e instanceof ApiError && e.status === 423) {
+            set({ status: "locked", statusMessage: "" }); // unlocking calls retryNow()
+            return;
+          }
         }
       }
+      if (t === get().transport) connect();
+    } finally {
+      reconnectInFlight = false;
     }
-    connect();
   }, delay);
 }
 

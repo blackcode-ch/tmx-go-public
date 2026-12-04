@@ -19,7 +19,7 @@ import { JoinDialog } from "@/components/chat/join-dialog";
 import { OnboardingDialog } from "@/components/onboarding";
 import { offerOnboarding } from "@/lib/onboarding";
 import { CommandPalette } from "@/components/command-palette";
-import { DaemonUnavailable, useDisconnected } from "@/components/connection";
+import { ReconnectingPill } from "@/components/connection";
 import { NewAgentHost } from "@/components/new-agent-dialog";
 import { NewProjectDialog } from "@/components/new-project-dialog";
 import { HandOffDialog } from "@/components/companion/hand-off-dialog";
@@ -311,12 +311,9 @@ function useDialogReloadHold() {
 
 export default function App() {
   const status = useStore((s) => s.status);
-  const conn = useStore((s) => s.conn);
   const transport = useStore((s) => s.transport);
-  const disconnected = useDisconnected();
-  const unavailable = status === "offline" || (status === "ready" && disconnected);
   useEffect(startDictationOutbox, []);
-  useGlobalHotkeys(!unavailable);
+  useGlobalHotkeys(status === "ready");
   useApprovalToasts();
   useDialogReloadHold();
   useEffect(() => {
@@ -338,18 +335,22 @@ export default function App() {
 
   return (
     <PhoneNotificationsProvider><TooltipProvider>
-      {status === "booting" || (status === "ready" && conn === "connecting") ? (
+      {status === "booting" ? (
         <Boot />
       ) : status === "locked" ? (
         <div className="h-full" /> // a locked phone: the lock screen below covers the page
       ) : status === "unauthorized" ? (
         <Unauthorized />
       ) : status === "offline" ? (
-        <Boot />
+        <div className="flex h-full flex-col">
+          <ReconnectingPill className="m-2 self-end" />
+          <Boot />
+        </div>
       ) : (
         <div className="flex h-full min-h-0 overflow-hidden">
           <Sidebar desktopMac={desktopMac} />
           <main className="flex min-w-0 flex-1 flex-col" data-phone-classic={phone ? "" : undefined}>
+            <ReconnectingPill className="m-2 self-end md:hidden" />
             <RecordingBar />
             <DictationBar />
             <RestartBanner />
@@ -379,7 +380,6 @@ export default function App() {
       )}
       <PhoneLock />
       <Toaster position="bottom-right" closeButton />
-      {unavailable && <DaemonUnavailable />}
     </TooltipProvider></PhoneNotificationsProvider>
   );
 }

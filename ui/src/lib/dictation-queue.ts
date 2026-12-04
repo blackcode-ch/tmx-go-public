@@ -13,6 +13,8 @@ export interface QueuedDictation {
   capture?: DictationCapture;
   created: number;
   transcriptId?: string;
+  recoveringReceipt?: boolean;
+  retryAt?: number;
   pendingUntil?: number;
   text?: string;
   delivered?: boolean;
@@ -47,9 +49,12 @@ type Transcript = { state: string; text: string; error?: string; held?: boolean;
 export interface DictationRequests {
   transcribe(clip: QueuedDictation): Promise<Answer>;
   transcript(id: string, clip: QueuedDictation): Promise<Transcript>;
+  receipt?(clip: QueuedDictation): Promise<Answer | { pending: true }>;
 }
 
 export const DICTATION_PENDING_MS = 60_000;
+const DICTATION_RECEIPT_MS = 5 * 60_000;
+const DICTATION_RETRY_MS = 5000;
 export const DICTATION_SEND_MS = 15_000;
 export type DictationDelivery = (clip: QueuedDictation, signal?: AbortSignal) => boolean | Promise<boolean>;
 export class DictationSendTimeout extends Error {
@@ -121,8 +126,15 @@ export class DictationQueue {
         if (generation !== this.generation) return;
         // Only in-flight work preserves ordering; rejected clips never block later words.
         if (clip.blocked) { await this.drop(clip); continue; }
+        if ((clip.retryAt ?? 0) > Date.now()) continue;
         if (clip.text === undefined) {
           try {
+            if (clip.pendingUntil && Date.now() >= clip.pendingUntil) {
+              clip.blocked = true;
+              clip.error = "Transcription timed out. Please try again.";
+              await this.drop(clip);
+              continue;
+            }
             if (clip.transcriptId) {
               clip.pendingUntil ??= clip.created + DICTATION_PENDING_MS;
               if (Date.now() >= clip.pendingUntil) throw new Error("Transcription timed out");
@@ -137,7 +149,16 @@ export class DictationQueue {
               if (tr.state === "done") { clip.text = tr.text; clip.held = !!tr.held; clip.heldReason = tr.held_reason; clip.note = tr.note; }
               else if (tr.state === "failed") { clip.blocked = true; clip.error = tr.error || "Transcription failed. Recording discarded."; }
             } else {
-              const answer = await this.requests.transcribe(clip);
+              const answer = clip.recoveringReceipt && this.requests.receipt
+                ? await this.requests.receipt(clip)
+                : await this.requests.transcribe(clip);
+              if (generation !== this.generation) return;
+              if ("pending" in answer) {
+                clip.data = ""; // The server accepted the upload.
+                clip.retryAt = Date.now() + DICTATION_RETRY_MS;
+                await this.save(clip);
+                continue;
+              }
               if ("transcript_id" in answer) { clip.transcriptId = answer.transcript_id; clip.pendingUntil = Date.now() + DICTATION_PENDING_MS; }
               else {
                 clip.text = answer.text;
@@ -153,8 +174,25 @@ export class DictationQueue {
             }
             if (!clip.blocked) clip.error = undefined;
           } catch (e) {
-            clip.blocked = true;
             const status = (e as { status?: number })?.status;
+            const retryable = (status ?? 0) === 0 || status === 408 || status === 423
+              || (status !== undefined && status >= 500);
+            const recovering = !!clip.transcriptId || !!clip.recoveringReceipt;
+            if (generation !== this.generation) return;
+            if (!recovering && retryable && this.requests.receipt) {
+              clip.recoveringReceipt = true;
+              clip.pendingUntil ??= Date.now() + DICTATION_RECEIPT_MS;
+              await this.save(clip);
+              continue;
+            }
+            if (recovering && (retryable || (clip.recoveringReceipt && status === 404))
+              && Date.now() < (clip.pendingUntil ?? 0)) {
+              if (clip.recoveringReceipt && status === 404 && clip.data) clip.recoveringReceipt = false;
+              clip.retryAt = Date.now() + DICTATION_RETRY_MS;
+              await this.save(clip);
+              continue;
+            }
+            clip.blocked = true;
             clip.error = status === 422 ? "No clear speech was detected. Recording discarded."
               : status === 401 || status === 403 || status === 423 ? "Dictation failed because the session needs to be unlocked or signed in again."
               : status === 0 || status === 502 || status === 503 || status === 504 ? "Dictation failed because transcription was unavailable."
