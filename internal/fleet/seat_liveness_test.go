@@ -120,8 +120,9 @@ func (p *blockedHarness) Stop(ctx context.Context) error {
 
 type blockedRunner struct {
 	*fake.Runner
-	t        *testing.T
-	receipts string
+	t             *testing.T
+	receipts      string
+	firstProgress chan func()
 }
 
 func (r blockedRunner) Start(ctx context.Context, s runner.Spec) (runner.Process, error) {
@@ -156,9 +157,16 @@ func (r blockedRunner) Start(ctx context.Context, s runner.Spec) (runner.Process
 	}
 	if s.SessionID != "" {
 		native := p.(*fake.Process)
-		native.Emit(runner.Event{Kind: runner.EvSession, SessionID: strings.TrimSpace(strings.TrimPrefix(line, "harness-ready "))})
-		native.Emit(runner.Event{Kind: runner.EvOutput, Output: []byte(line)})
-		native.State(model.StateIdle)
+		report := func() {
+			native.Emit(runner.Event{Kind: runner.EvSession, SessionID: strings.TrimSpace(strings.TrimPrefix(line, "harness-ready "))})
+			native.Emit(runner.Event{Kind: runner.EvOutput, Output: []byte(line)})
+			native.State(model.StateIdle)
+		}
+		if s.Name == "wedged-restart" {
+			r.firstProgress <- report
+		} else {
+			report()
+		}
 	}
 	sysinfo.RegisterChild(child.Process.Pid, false)
 	reaped := make(chan struct{})
@@ -202,7 +210,8 @@ func TestSeatWatchdogRealProcesses(t *testing.T) {
 	writeFile(t, filepath.Join(home, ".codex", "sessions", "2026", "11", "23", "rollout-2026-11-23T14-21-14-"+wedge.SessionID+".jsonl"), `{"type":"session_meta"}`+"\n")
 	e := newUnguardedEnv(t)
 	receipts := filepath.Join(t.TempDir(), "native-delivery-ids")
-	e.chatRunner = blockedRunner{e.chat, t, receipts}
+	firstProgress := make(chan func(), 1)
+	e.chatRunner = blockedRunner{e.chat, t, receipts, firstProgress}
 	f := e.started()
 	f.mu.Lock()
 	f.opts.Watch = &config.WatchConfig{StallSeconds: map[string]int{"codex": 2}}
@@ -298,6 +307,17 @@ func TestSeatWatchdogRealProcesses(t *testing.T) {
 					leadReceived = true
 				}
 			}
+			if kind == "restart" && leadReceived && strings.Contains(mail, admission) {
+				select {
+				case emit := <-firstProgress:
+					if strings.Contains(timelineTexts(t, f, a.ID), "on session "+wedge.SessionID+" reported output") {
+						t.Fatal("replacement progress reported before harness output")
+					}
+					t.Log("head and seat lead received replacement admission before its first output")
+					emit()
+				default:
+				}
+			}
 			if !leadReceived || !strings.Contains(mail, admission) || a.PID <= 0 || a.PID == old.PID || e.chat.Last(a.ID).Spec.SessionID != wedge.SessionID || !sysinfo.Alive(a.PID) || !strings.Contains(mail, a.Name) || !strings.Contains(timelineTexts(t, f, a.ID), "on session "+wedge.SessionID+" reported output") {
 				ready = false
 				break
@@ -347,7 +367,8 @@ func TestSeatWatchdogRealProcesses(t *testing.T) {
 func TestReusedPIDDoesNotStopItsNewOwner(t *testing.T) {
 	e := newEnv(t)
 	receipts := filepath.Join(t.TempDir(), "native-delivery-ids")
-	e.chatRunner = blockedRunner{e.chat, t, receipts}
+	firstProgress := make(chan func(), 1)
+	e.chatRunner = blockedRunner{e.chat, t, receipts, firstProgress}
 	f := e.started()
 	a := launch(t, f, "wedged-reused", "")
 	p := e.chat.Last(a.ID)
