@@ -165,7 +165,10 @@ function ResourceLine({ r, open, onToggle, parent, now }: { r: Resource; open: b
         <ChevronRight className={cn("mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform duration-150", open && "rotate-90")} />
         <span className="min-w-0 flex-1">
           <span className="flex flex-wrap items-start gap-x-2 gap-y-1">
-            <span className="min-w-0 flex-1 basis-48 text-sm font-medium break-words">{r.name}</span>
+            <span className="min-w-0 flex-1 basis-48 text-sm font-medium break-words">
+              {r.number !== undefined && <span className="mr-2 tabular-nums">{r.number}.</span>}
+              {r.name}
+            </span>
             <span className={cn("inline-flex h-5 shrink-0 items-center rounded-[5px] border px-1.5 text-2xs font-medium", TONE[status.tone])}>{status.word}</span>
           </span>
           <span className="mt-1 block text-sm break-words text-muted-foreground">

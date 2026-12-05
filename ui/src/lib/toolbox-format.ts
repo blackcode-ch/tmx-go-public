@@ -22,6 +22,7 @@ export interface ResourceAction {
 }
 
 export interface Resource {
+  number?: number;
   id: string;
   name: string;
   kind: ResourceKind;
@@ -200,7 +201,7 @@ export function secretText(s: { name: string; stored?: boolean }): string {
 }
 
 export function findResource(list: Resource[], id: string | undefined): Resource | undefined {
-  return id ? list.find((r) => r.id === id) : undefined;
+  return id ? list.find((r) => r.id === id || (r.number !== undefined && String(r.number) === id)) : undefined;
 }
 
 /** Search over what a person would type: name, id, holder, machine, summary, rule. */
@@ -208,6 +209,7 @@ export function filterResources(list: Resource[], query: string): Resource[] {
   const q = query.trim().toLowerCase();
   if (!q) return list;
   return list.filter((r) =>
+    (r.number !== undefined && String(r.number) === q) ||
     [r.name, r.id, r.holder, r.machine, r.holder_note, r.summary, r.rule.text, r.how, STATE_LABEL[r.state]].some((v) => v?.toLowerCase().includes(q)),
   );
 }
