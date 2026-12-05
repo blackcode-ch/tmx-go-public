@@ -20,7 +20,11 @@ func TestUrgentMailWaitsForClaudeToolTurn(t *testing.T) {
 	p.State(model.StateWorking)
 	waitState(t, f, a.ID, model.StateWorking)
 	p.Emit(runner.Event{Kind: runner.EvTimeline, Entry: &model.TimelineEntry{Kind: model.EntryToolUse, Tool: "Bash", ToolUseID: "bash-fixture"}})
-	for _, req := range []SendRequest{{To: a.ID, Body: "ordinary"}, {To: a.ID, Body: "stop the task", Urgent: true}} {
+	for _, req := range []SendRequest{
+		{To: a.ID, Body: "ordinary"},
+		{To: a.ID, Body: "stop the task", Urgent: true},
+		{To: a.ID, Body: "urgent follow-up", Urgent: true},
+	} {
 		if _, err := f.SendMessage(AgentCaller(sender.ID), req); err != nil {
 			t.Fatal(err)
 		}
@@ -34,12 +38,12 @@ func TestUrgentMailWaitsForClaudeToolTurn(t *testing.T) {
 		t.Fatal("mail written before the turn boundary")
 	}
 	p.State(model.StateIdle)
-	eventually(t, "urgent mail sent at the turn boundary", func() bool {
-		return strings.Contains(lastSent(p), "stop the task") && !strings.Contains(lastSent(p), "ordinary")
-	})
-	p.State(model.StateIdle)
-	eventually(t, "ordinary mail sent after priority mail", func() bool {
-		return len(p.Sent()) == 2 && strings.Contains(lastSent(p), "ordinary")
+	eventually(t, "agent backlog batched at the turn boundary", func() bool {
+		text := lastSent(p)
+		first := strings.Index(text, "stop the task")
+		second := strings.Index(text, "urgent follow-up")
+		third := strings.Index(text, "ordinary")
+		return len(p.Sent()) == 1 && first >= 0 && first < second && second < third
 	})
 }
 

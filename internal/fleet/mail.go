@@ -457,7 +457,9 @@ func (f *Fleet) tryDeliver(id string) {
 		f.mu.Unlock()
 		return
 	}
-	if priorityMail(msgs[0]) {
+	// Agent urgency controls order, not batch size in chat mode. Owner and
+	// operator messages retain their separate turn and authority handling.
+	if terminal || msgs[0].From == model.Owner || strings.HasPrefix(msgs[0].From, PeerPrefix+PeerOperator+"@") {
 		msgs = msgs[:1]
 	}
 	topic := ""
