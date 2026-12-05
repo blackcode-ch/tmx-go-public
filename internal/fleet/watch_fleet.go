@@ -390,8 +390,15 @@ func (f *Fleet) watchSummary() func(map[string]int) []string {
 // nothing, when there is no head or an earlier watch message still waits in the head's
 // mailbox: at most one waits at any time, so a head that is away comes back to one message.
 func (f *Fleet) deliverWatch(body string, urgent bool) bool {
+	return f.deliverWatchTo("", body, urgent)
+}
+
+func (f *Fleet) deliverWatchTo(recipient, body string, urgent bool) bool {
 	f.mu.Lock()
 	h := f.headLocked()
+	if recipient != "" {
+		h = f.agents[recipient]
+	}
 	if h == nil || f.closed {
 		f.mu.Unlock()
 		return false
@@ -403,7 +410,9 @@ func (f *Fleet) deliverWatch(body string, urgent bool) bool {
 		return false
 	}
 	// Monitor context belongs to the watch's own digest, never an owner turn.
-	body += f.fleetStatePromptLocked()
+	if recipient == "" {
+		body += f.fleetStatePromptLocked()
+	}
 	if len(body) > MaxBodyBytes {
 		body = body[:MaxBodyBytes-40] + "\n[… cut by tmx]"
 	}

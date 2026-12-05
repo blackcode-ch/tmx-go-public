@@ -395,6 +395,14 @@ func (f *Fleet) startAgentOpts(id, prompt string, o startOpts) error {
 	r.procStarted = model.Now()
 	r.instructionsDue = r.sessionConfirmed // a resumed conversation: see instructionsLocked
 	r.bindProcess(proc)
+	if r.recoveryEvidence != "" && r.a.Desired == "running" {
+		msg := fmt.Sprintf("%s. Replacement admitted with PID %d (start %d), requested conversation %s. In-flight work was interrupted and may need follow-up.", r.recoveryEvidence, r.a.PID, r.pidStart, spec.SessionID)
+		f.livenessAlertLocked(msg)
+		if lead := f.agents[r.a.ParentID]; lead != nil && !isHead(lead) {
+			id := lead.a.ID
+			f.goTracked(func() { f.deliverWatchTo(id, msg, true) })
+		}
+	}
 	f.saveAgentLocked(r)
 	done := r.done
 	stopNow := r.a.Desired == "stopped" // a stop came in while starting

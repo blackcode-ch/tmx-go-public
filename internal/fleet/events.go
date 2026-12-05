@@ -263,7 +263,9 @@ func (f *Fleet) handleExitLocked(r *agentRec, proc runner.Process, code int, err
 		if r.a.State == model.StateWorking && !conversationLost(err) {
 			r.pinRecoverySession()
 		}
-		r.recoveryEvidence = fmt.Sprintf("%s: previous PID %d (start %d) ended", r.a.Name, r.a.PID, r.pidStart)
+		if r.recoveryEvidence == "" {
+			r.recoveryEvidence = fmt.Sprintf("%s: previous PID %d (start %d) exited with code %d (%v)", r.a.Name, r.a.PID, r.pidStart, code, err)
+		}
 	}
 	r.proc = nil
 	r.a.PID = 0
