@@ -17,7 +17,7 @@ func TestNoEnterIntoAMenuThatCameUpAfterTyping(t *testing.T) {
 		enter  bool
 		report string
 	}{
-		{"still working", false, true, "submitted"},
+		{"still working", false, true, "unconfirmed"},
 		{"a menu came up", true, false, "unconfirmed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

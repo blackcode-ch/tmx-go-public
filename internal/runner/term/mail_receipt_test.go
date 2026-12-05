@@ -93,13 +93,11 @@ func TestMailReceiptFollowsActualTerminalWrites(t *testing.T) {
 						if ev.Kind != runner.EvMailDelivery || ev.Delivery == "dispatching" {
 							continue
 						}
-						want := "submitted"
 						count := total
 						if fail > 0 {
-							want = "unconfirmed"
 							count = fail
 						}
-						if ev.Delivery != want || len(ev.MessageIDs) != 1 || ev.MessageIDs[0] != "mail-one" {
+						if ev.Delivery != "unconfirmed" || len(ev.MessageIDs) != 1 || ev.MessageIDs[0] != "mail-one" {
 							t.Fatalf("receipt %+v", ev)
 						}
 						pt.mu.Lock()

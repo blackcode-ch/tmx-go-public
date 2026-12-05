@@ -2,6 +2,9 @@ package fleet
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -254,11 +257,21 @@ func TestInstructionsStayUnderTheCap(t *testing.T) {
 	re := newRulesEnv(t, files)
 	re.refresh()
 	re.f = re.started()
-	p := promptOf(re.f, re.f.HeadID())
+	id := re.f.HeadID()
+	p := promptOf(re.f, id)
 	if n := rules.Units(p); n > PromptCap {
 		t.Fatalf("the instructions take %d units, over the cap of %d", n, PromptCap)
 	}
-	if !strings.Contains(p, "did not fit here. Read them now") || !strings.Contains(p, "Report what you verified") {
-		t.Errorf("what did not fit is not named:\n%s", p[:min(len(p), 3000)])
+	paths := config.Paths{Home: re.home}
+	path := filepath.Join(paths.UploadsDir(), id, instructionsFileName)
+	if !strings.Contains(p, fmt.Sprintf("Your full instructions are in %q", path)) {
+		t.Fatal("inline instructions do not point to the full instructions file")
+	}
+	full, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := string(full); !strings.Contains(text, "Report what you verified") || strings.Count(text, "One more standing rule of the fleet.") != 450 {
+		t.Fatal("the instructions file is missing fleet rules")
 	}
 }
