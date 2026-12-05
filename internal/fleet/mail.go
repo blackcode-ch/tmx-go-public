@@ -446,7 +446,10 @@ func (f *Fleet) tryDeliver(id string) {
 		f.deliverOwner(msgs[0])
 		return
 	}
-	if !terminal && r.a.State != model.StateIdle {
+	// Ordinary Codex terminal mail waits for a turn boundary, including
+	// after a viewer resize. Urgent non-owner mail has its own path below.
+	waitForIdle := !terminal || r.a.Harness == model.HarnessCodex && !priorityMail(msgs[0])
+	if waitForIdle && r.a.State != model.StateIdle {
 		f.mu.Unlock()
 		return
 	}

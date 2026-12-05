@@ -47,6 +47,27 @@ func TestUrgentMailWaitsForClaudeToolTurn(t *testing.T) {
 	})
 }
 
+func TestOrdinaryCodexTerminalMailWaitsForIdle(t *testing.T) {
+	e := newUnguardedEnv(t)
+	f := e.started()
+	a, err := f.LaunchAgent(OwnerCaller, LaunchRequest{ProjectID: workerProject(t, f), Name: "terminal-recipient", Harness: model.HarnessCodex, Mode: model.ModeTerminal})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := e.term.Last(a.ID)
+	p.State(model.StateWorking)
+	waitState(t, f, a.ID, model.StateWorking)
+	sender := mustAgent(t, f, "head")
+	m, err := f.SendMessage(AgentCaller(sender.ID), SendRequest{To: a.ID, Body: "ordinary terminal marker"})
+	if err != nil || m.State != model.MsgQueued || len(p.Sent()) != 0 {
+		t.Fatalf("mail entered during the previous turn: %+v %v", m, err)
+	}
+	p.State(model.StateIdle)
+	eventually(t, "ordinary terminal delivery at Idle", func() bool {
+		return len(p.Sent()) == 1 && strings.Contains(lastSent(p), "ordinary terminal marker")
+	})
+}
+
 func TestOwnerMessagesPreemptWorkingHead(t *testing.T) {
 	e := newUnguardedEnv(t)
 	f := e.started()

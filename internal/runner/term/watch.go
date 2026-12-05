@@ -75,6 +75,7 @@ type watcher struct {
 	gateAt              map[string]time.Time
 	seq                 int
 	tr                  *transcript // Claude: its conversation file (transcript.go); nil otherwise
+	sessionID           string      // native session discovered by watchSession
 	turnInput           bool        // something went in since it was last idle (a typed message, keys, transcript lines)
 	inFlight            int         // non-owner keys admitted and not written yet: no menu becomes an approval (guardedWrite)
 }
@@ -586,6 +587,18 @@ func (w *watcher) typeMail(input mailInput) {
 		w.inputMu.Unlock()
 		return
 	}
+	var receipt *codexInputReceipt
+	if w.info.Name == model.HarnessCodex && len(input.ids) > 0 {
+		w.p.mu.Lock()
+		sessionID := w.sessionID
+		w.p.mu.Unlock()
+		if sessionID == "" {
+			sessionID = w.spec.SessionID
+		}
+		if sessionID != "" {
+			receipt = newCodexInputReceipt(w.codexHome(), sessionID, runner.PlainText(text))
+		}
+	}
 	empty := w.boxEmpty()
 	w.p.mu.Lock()
 	if input.menuWait {
@@ -646,6 +659,12 @@ func (w *watcher) typeMail(input mailInput) {
 					stage = "submitted"
 					if chip != "" {
 						stage = w.confirmCodexPaste(chip, empty)
+					}
+					if receipt != nil {
+						stage = "unconfirmed"
+						if receipt.wait(w.p.done) {
+							stage = "submitted"
+						}
 					}
 				}
 			}
@@ -820,7 +839,7 @@ func (w *watcher) watchSession() {
 		}
 	case model.HarnessCodex:
 		if s.SessionID == "" && w.cmd.LaunchID != "" {
-			codexHome := harness.CodexHome(home)
+			codexHome := w.codexHome()
 			probe = func() string { return harness.CodexFindByMarker(codexHome, s.Cwd, w.cmd.LaunchID, w.start) }
 		}
 	case model.HarnessOpenCode:
@@ -859,6 +878,7 @@ func (w *watcher) watchSession() {
 func (w *watcher) emitSession(id string) {
 	w.p.mu.Lock()
 	defer w.p.mu.Unlock()
+	w.sessionID = id
 	w.p.emitLocked(runner.Event{Kind: runner.EvSession, SessionID: id})
 }
 
