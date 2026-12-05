@@ -45,6 +45,7 @@ type wireRateLimit struct {
 }
 
 type wireContent struct {
+	Role    string          `json:"role"`
 	Content json.RawMessage `json:"content"` // a string or []wireBlock
 }
 

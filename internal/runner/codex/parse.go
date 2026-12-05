@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/blackcode-ch/tmx-go/internal/codexguard"
@@ -72,6 +73,8 @@ type mailTurn struct {
 	requestID, turnID string
 	text              string
 	seen, finished    map[string]bool
+	timer             *time.Timer
+	unconfirmed       bool
 }
 
 // out collects what one line produced.

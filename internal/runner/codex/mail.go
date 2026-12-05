@@ -3,15 +3,21 @@ package codex
 import (
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/blackcode-ch/tmx-go/internal/runner"
 )
+
+const chatMailReceiptTimeout = 20 * time.Second
 
 // SendMail reports submission only after an exact native user item appears in
 // the turn returned by this mail's turn/start request.
 func (p *process) SendMail(text string, ids []string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.closed {
+		return errors.New("codex: input closed")
+	}
 	if p.parser.busy || (p.parser.mail != nil && p.parser.mail.requestID == "") {
 		return errors.New("codex: mail requires an idle turn boundary")
 	}
@@ -21,11 +27,25 @@ func (p *process) SendMail(text string, ids []string) error {
 		// previous turn/start request never received a usable response.
 		p.parser.finishMail(&o, "unconfirmed")
 	}
-	p.parser.mail = &mailTurn{ids: append([]string(nil), ids...), seen: make(map[string]bool), finished: make(map[string]bool)}
+	mail := &mailTurn{ids: append([]string(nil), ids...), seen: make(map[string]bool), finished: make(map[string]bool)}
+	p.parser.mail = mail
+	mail.timer = time.AfterFunc(chatMailReceiptTimeout, func() { p.expireMail(mail) })
 	p.parser.send(&o, text)
 	// Keep the correlation if a partial write reached the child. Fleet
 	// records uncertainty from the error and native evidence can resolve it.
 	return p.apply(o)
+}
+
+func (p *process) expireMail(mail *mailTurn) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed || p.parser.mail != mail || mail.unconfirmed {
+		return
+	}
+	// A timeout records uncertainty. Keep listening for an exact positive
+	// receipt for this attempt until the turn resolves or a new one begins.
+	mail.unconfirmed = true
+	p.emit(runner.Event{Kind: runner.EvMailDelivery, MessageIDs: mail.ids, Delivery: "unconfirmed"})
 }
 
 func (p *parser) mailResponse(o *out, id string, m wireMsg) {
@@ -74,6 +94,11 @@ func (p *parser) resolveMail(o *out) {
 }
 
 func (p *parser) finishMail(o *out, stage string) {
-	o.emit(runner.Event{Kind: runner.EvMailDelivery, MessageIDs: p.mail.ids, Delivery: stage})
+	if p.mail.timer != nil {
+		p.mail.timer.Stop()
+	}
+	if stage != "unconfirmed" || !p.mail.unconfirmed {
+		o.emit(runner.Event{Kind: runner.EvMailDelivery, MessageIDs: p.mail.ids, Delivery: stage})
+	}
 	p.mail = nil
 }

@@ -87,6 +87,16 @@ func hasToolResult(c *wireContent) bool {
 // userText is a user message's text: a string, or its text blocks joined. Wrappers Claude
 // puts around slash commands, shell escapes and reminders are not something a person wrote.
 func userText(c *wireContent) string {
+	s := strings.TrimSpace(inputText(c))
+	for _, w := range []string{"<command-", "<local-command-", "<bash-", "<system-reminder>", "<user-memory-input>", "Caveat: "} {
+		if strings.HasPrefix(s, w) {
+			return ""
+		}
+	}
+	return s
+}
+
+func inputText(c *wireContent) string {
 	if c == nil || len(c.Content) == 0 {
 		return ""
 	}
@@ -99,12 +109,6 @@ func userText(c *wireContent) string {
 			}
 		}
 		s = strings.Join(parts, "\n")
-	}
-	s = strings.TrimSpace(s)
-	for _, w := range []string{"<command-", "<local-command-", "<bash-", "<system-reminder>", "<user-memory-input>", "Caveat: "} {
-		if strings.HasPrefix(s, w) {
-			return ""
-		}
 	}
 	return s
 }

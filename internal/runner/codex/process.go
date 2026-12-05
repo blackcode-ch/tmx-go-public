@@ -407,6 +407,9 @@ func (p *process) run(stdout io.ReadCloser) {
 		}
 	}
 	p.mu.Lock()
+	if mail := p.parser.mail; mail != nil && mail.timer != nil {
+		mail.timer.Stop()
+	}
 	p.emit(ev)
 	p.closed = true
 	close(p.events)
