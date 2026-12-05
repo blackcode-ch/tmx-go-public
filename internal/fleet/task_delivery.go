@@ -63,7 +63,7 @@ func (f *Fleet) taskSubmissionLocked(to string, ids []string, receipt string) {
 			continue
 		}
 		switch receipt {
-		case "accepted", "submitted":
+		case "submitted":
 			if t.Ambiguous {
 				t.Receipt.Finish("uncertain", "Submission could not be attributed to a separate assigned turn.", "")
 			} else {
