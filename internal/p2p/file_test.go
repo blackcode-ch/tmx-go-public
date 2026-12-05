@@ -15,6 +15,7 @@ import (
 
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/client"
 )
 
 // pairNodes starts two hosts and pairs them with a DM invite (a invites, b joins).
@@ -48,6 +49,138 @@ func (r trackedReader) Read(p []byte) (int, error) {
 }
 
 func (r trackedReader) Close() error { r.closed.Add(1); return nil }
+
+func (r trackedReader) Seek(offset int64, whence int) (int64, error) {
+	return r.Reader.(io.Seeker).Seek(offset, whence)
+}
+
+type interruptedFileWriter struct {
+	io.Writer
+	left int
+	err  error
+}
+
+func (w *interruptedFileWriter) Write(p []byte) (int, error) {
+	n, err := w.Writer.Write(p[:min(len(p), w.left)])
+	w.left -= n
+	if err == nil && w.left == 0 {
+		err = w.err
+	}
+	return n, err
+}
+
+func TestFileRangesOverLimitedRelay(t *testing.T) {
+	relay := relayNode(t) // real circuit relay with default lifetime/duration quotas
+	relayAddr := relay.Addrs()[0].String() + "/p2p/" + relay.ID().String()
+	relayOnly := func(name string) *Host {
+		t.Helper()
+		key, _ := testKey(t)
+		h, err := New(Options{
+			Key: key, Name: name, Relays: []string{relayAddr},
+			ListenAddrs: []string{"/p2p-circuit"}, AllowLoopback: true,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { h.Close() })
+		for _, addr := range h.h.Network().ListenAddresses() {
+			if !isRelayAddr(addr) {
+				t.Fatalf("%s unexpectedly listening directly at %s", name, addr)
+			}
+		}
+		return h
+	}
+	sender := relayOnly("range-sender")
+	receiver := relayOnly("range-receiver")
+	var direct atomic.Bool
+	var circuits atomic.Int32
+	observer := &network.NotifyBundle{ConnectedF: func(_ network.Network, c network.Conn) {
+		if c.RemotePeer() != sender.h.ID() {
+			return
+		}
+		if c.Stat().Limited {
+			circuits.Add(1)
+		} else {
+			direct.Store(true)
+		}
+	}}
+	receiver.h.Network().Notify(observer)
+	defer receiver.h.Network().StopNotify(observer)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	if _, err := client.Reserve(ctx, sender.h, peer.AddrInfo{ID: relay.ID(), Addrs: relay.Addrs()}); err != nil {
+		t.Fatal(err)
+	}
+	inv, err := sender.CreateInvite(InviteOptions{Kind: InviteDM})
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, _ := circuitLink(t, inv, relay)
+	if _, err = receiver.Join(ctx, link); err != nil {
+		t.Fatal(err)
+	}
+	recv(t, sender.Paired(), "sender Paired")
+	if reach := receiver.Reachable(sender.PeerID()); reach != Relayed {
+		t.Fatalf("expected a limited relay connection, got %s", reach)
+	}
+
+	payload := make([]byte, 41_427_129)
+	if _, err := rand.Read(payload); err != nil {
+		t.Fatal(err)
+	}
+	source := &fileStore{files: map[string][]byte{"arc-fixture": payload}}
+	sender.ServeFiles(source.source)
+	digest := sha256.New()
+	want := int64(len(payload))
+	started := time.Now()
+	first := 171_337
+	stopped := errors.New("file writer stopped")
+	part := &interruptedFileWriter{Writer: digest, left: first, err: stopped}
+	offset, err := receiver.FetchFrom(ctx, sender.PeerID(), "chat1", "arc-fixture", part, 0, want)
+	if !errors.Is(err, stopped) || offset != int64(first) {
+		t.Fatalf("initial write: %d bytes, %v", offset, err)
+	}
+	n, err := receiver.FetchFrom(ctx, sender.PeerID(), "chat1", "arc-fixture", digest, offset, want)
+	if err != nil || n+offset != want {
+		t.Fatalf("resumed at %d: wrote %d of %d bytes, %v", offset, n, want, err)
+	}
+	if expected := sha256.Sum256(payload); !bytes.Equal(digest.Sum(nil), expected[:]) {
+		t.Fatal("download did not match fixture SHA-256")
+	}
+	if direct.Load() || circuits.Load() < 2 {
+		t.Fatalf("expected range transfer using only replacement relay circuits, direct=%v circuits=%d", direct.Load(), circuits.Load())
+	}
+	source.mu.Lock()
+	defer source.mu.Unlock()
+	if want := (len(payload) + maxRelayRange - 1) / maxRelayRange; len(source.asked) < want {
+		t.Fatalf("fixture did not use only relayed ranges: got %d requests, want at least %d", len(source.asked), want)
+	}
+	t.Logf("%d verified bytes across %d limited circuits and %d requests in %s", want, circuits.Load(), len(source.asked), time.Since(started).Round(time.Millisecond))
+}
+
+func TestFileRangesNegotiateLegacy(t *testing.T) {
+	sender := startNode(t, "legacy-sender", nil, "")
+	receiver := startNode(t, "range-receiver", nil, "")
+	sender.h.RemoveStreamHandler(protoID(protoFileRange))
+	inv, err := sender.CreateInvite(InviteOptions{Kind: InviteDM})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = receiver.Join(ctxT(t), inv.Link); err != nil {
+		t.Fatal(err)
+	}
+	recv(t, sender.Paired(), "legacy sender Paired")
+	source := &fileStore{files: map[string][]byte{"plain": []byte("hello")}}
+	sender.ServeFiles(source.source)
+	var got bytes.Buffer
+	// Check the nonzero offset first so the caller never appends the entire legacy reply.
+	if n, err := receiver.FetchFrom(ctxT(t), sender.PeerID(), "chat1", "plain", &got, 2, 5); !errors.Is(err, ErrResumeUnsupported) || n != 0 || got.Len() != 0 {
+		t.Fatalf("legacy suffix: wrote %d (%q), %v", n, got.String(), err)
+	}
+	if n, err := receiver.FetchFrom(ctxT(t), sender.PeerID(), "chat1", "plain", &got, 0, 5); err != nil || n != 5 || got.String() != "hello" {
+		t.Fatalf("legacy full file: wrote %d (%q), %v", n, got.String(), err)
+	}
+}
 
 type fileStore struct {
 	mu     sync.Mutex

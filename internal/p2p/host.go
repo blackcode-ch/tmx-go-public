@@ -31,13 +31,15 @@ import (
 	"github.com/libp2p/go-libp2p/p2p/transport/tcp"
 	ma "github.com/multiformats/go-multiaddr"
 	manet "github.com/multiformats/go-multiaddr/net"
+	"golang.org/x/time/rate"
 )
 
 // Protocol IDs (DESIGN.md "Peer-to-peer network").
 const (
-	ProtoPair = "/tmx/pair/1.0.0"
-	ProtoMsg  = "/tmx/msg/1.0.0"
-	ProtoFile = "/tmx/file/1.0.0"
+	ProtoPair      = "/tmx/pair/1.0.0"
+	ProtoMsg       = "/tmx/msg/1.0.0"
+	ProtoFile      = "/tmx/file/1.0.0"
+	protoFileRange = "/tmx/file/1.1.0"
 )
 
 const (
@@ -73,6 +75,9 @@ type Options struct {
 	// RetryInterval is how often offline paired peers are dialled (default 1 min, backing off to 10).
 	RetryInterval time.Duration
 	Logger        *slog.Logger
+	// FileBytesPerSecond caps aggregate file upload and download independently.
+	// Zero uses 2,500,000 bytes per second.
+	FileBytesPerSecond int64
 
 	// newMDNS builds the mDNS service (default mdns.NewMdnsService); tests inject a fake so
 	// they never announce on the real LAN.
@@ -117,9 +122,11 @@ type Host struct {
 	backoff   map[peer.ID]time.Duration
 	lookedUp  map[peer.ID]time.Time // last background DHT lookup per peer
 
-	files       FileSource      // answers /tmx/file/1.0.0; nil refuses all (file.go)
-	filesActive map[peer.ID]int // file streams being served, per peer
-	filesTotal  int
+	files        FileSource      // answers /tmx/file/1.0.0; nil refuses all (file.go)
+	filesActive  map[peer.ID]int // file streams being served, per peer
+	filesTotal   int
+	fileUpload   *rate.Limiter
+	fileDownload *rate.Limiter
 
 	paired   chan Paired
 	incoming chan Envelope
@@ -139,6 +146,9 @@ func New(o Options) (*Host, error) {
 	}
 	if o.RetryInterval <= 0 {
 		o.RetryInterval = time.Minute
+	}
+	if o.FileBytesPerSecond <= 0 {
+		o.FileBytesPerSecond = 2_500_000
 	}
 	if o.newMDNS == nil {
 		o.newMDNS = func(h host.Host, service string, nf mdns.Notifee) mdns.Service {
@@ -160,15 +170,17 @@ func New(o Options) (*Host, error) {
 	n := &Host{
 		opts: o, log: o.Logger, self: self, key: o.Key, st: st,
 		ctx: ctx, cancel: cancel,
-		limiter:     newRateLimiter(),
-		lastConn:    map[peer.ID]Reachability{},
-		nextDial:    map[peer.ID]time.Time{},
-		backoff:     map[peer.ID]time.Duration{},
-		lookedUp:    map[peer.ID]time.Time{},
-		filesActive: map[peer.ID]int{},
-		paired:      make(chan Paired, 64),
-		incoming:    make(chan Envelope, 256),
-		events:      make(chan PeerEvent, 256),
+		limiter:      newRateLimiter(),
+		lastConn:     map[peer.ID]Reachability{},
+		nextDial:     map[peer.ID]time.Time{},
+		backoff:      map[peer.ID]time.Duration{},
+		lookedUp:     map[peer.ID]time.Time{},
+		filesActive:  map[peer.ID]int{},
+		fileUpload:   rate.NewLimiter(rate.Limit(o.FileBytesPerSecond), fileChunk),
+		fileDownload: rate.NewLimiter(rate.Limit(o.FileBytesPerSecond), fileChunk),
+		paired:       make(chan Paired, 64),
+		incoming:     make(chan Envelope, 256),
+		events:       make(chan PeerEvent, 256),
 	}
 	if err := n.start(); err != nil {
 		cancel()
@@ -198,7 +210,7 @@ func (n *Host) start() error {
 	libp2p.SetDefaultServiceLimits(&limits)
 	small := rcmgr.BaseLimit{Streams: 64, StreamsInbound: 32, StreamsOutbound: 32, Memory: 8 << 20}
 	perPeer := rcmgr.BaseLimit{Streams: 8, StreamsInbound: 4, StreamsOutbound: 4, Memory: 1 << 20}
-	for _, p := range []string{ProtoPair, ProtoMsg, ProtoFile} {
+	for _, p := range []string{ProtoPair, ProtoMsg, ProtoFile, protoFileRange} {
 		limits.AddProtocolLimit(protoID(p), small, rcmgr.BaseLimitIncrease{})
 		limits.AddProtocolPeerLimit(protoID(p), perPeer, rcmgr.BaseLimitIncrease{})
 	}
@@ -307,6 +319,7 @@ func (n *Host) start() error {
 	h.SetStreamHandler(protoID(ProtoPair), n.handlePair)
 	h.SetStreamHandler(protoID(ProtoMsg), n.handleMsg)
 	h.SetStreamHandler(protoID(ProtoFile), n.handleFile)
+	h.SetStreamHandler(protoID(protoFileRange), n.handleFile)
 
 	n.mu.Lock()
 	n.st.pruneInvites(nowMs())
