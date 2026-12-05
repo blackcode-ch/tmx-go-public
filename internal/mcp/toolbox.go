@@ -201,6 +201,7 @@ func formatResource(r toolbox.Resource) string {
 	line("Held by", strings.Trim(r.Holder+". "+r.HolderNote, ". ")+holderDot(r))
 	line("Ask when broken", r.Maintainer)
 	line("Depends on", r.Parent)
+	line("Group", r.Group)
 	line("How to use it", r.How)
 	if len(r.Actions) > 0 {
 		b.WriteString("Actions:\n")

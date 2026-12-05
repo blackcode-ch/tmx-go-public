@@ -87,11 +87,14 @@ func TestPrivateSeedMemoriesNumbering(t *testing.T) {
 	if parent.NumberAlias() != "31" {
 		t.Fatalf("Memories number = %q, want 31", parent.NumberAlias())
 	}
-	for child := 1; child <= 8; child++ {
+	for child := 1; child <= 9; child++ {
 		alias := "31." + strconv.Itoa(child)
 		row := privateFind(t, list, alias)
 		if row.Number != 31 || row.SubNumber != child || row.Parent != parent.ID {
 			t.Fatalf("invalid permanent child %s: %+v", alias, row)
+		}
+		if child == 9 && (row.ID != "memories-self-managed-context" || row.Group != "Memory management") {
+			t.Fatalf("Memories 31.9 declaration was changed: %+v", row)
 		}
 	}
 }
@@ -179,7 +182,13 @@ func TestPrivateSeedHoldsNoSecretShapes(t *testing.T) {
 					walk(e)
 				}
 			case map[string]any:
-				for _, e := range x {
+				for k, e := range x {
+					if label, ok := e.(string); ok && ((k == "id" && label == r.ID) || (k == "parent" && label == r.Parent)) {
+						if shape := catalogIDShape(label); shape != "" {
+							t.Errorf("resource identifier %q holds %s", label, shape)
+						}
+						continue
+					}
 					walk(e)
 				}
 			}

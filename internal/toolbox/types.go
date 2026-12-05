@@ -83,6 +83,7 @@ type Resource struct {
 	Node       string `json:"node,omitempty"`
 	Maintainer string `json:"maintainer,omitempty"` // the lead to ask when it is broken
 	Parent     string `json:"parent,omitempty"`     // the id of the resource it depends on
+	Group      string `json:"group,omitempty"`      // label for a numbered subgroup
 	// How: how an agent uses it today, in a sentence or two.
 	How     string   `json:"how,omitempty"`
 	Actions []Action `json:"actions"`

@@ -44,7 +44,7 @@ func (c *Client) pollToolbox(ctx context.Context, peer config.Peer, generation s
 			c.log.Warn("apply peer resources overlay", "peer", peer.Name, "err", err)
 			return
 		}
-		if page.Next == "" || page.Next <= cursor || len(page.Next) > 27 {
+		if page.Next == "" || page.Next <= cursor || len(page.Next) > toolbox.MaxResourceIDLength {
 			return
 		}
 		cursor = page.Next

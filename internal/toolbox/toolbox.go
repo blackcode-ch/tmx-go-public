@@ -53,7 +53,12 @@ func Seed() []Resource {
 	return out
 }
 
-var idRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,26}$`)
+const MaxResourceIDLength = 40
+
+var (
+	idRe       = regexp.MustCompile(`^[a-z0-9][a-z0-9-]+$`)
+	wordSlugRe = regexp.MustCompile(`^[a-z]+(?:-[a-z]+)+$`)
+)
 
 // Shapes that must never be in a record (the spec: "Always a label, never the number or
 // address", "No secrets shown"). Deliberately broad: a false alarm costs a rewording.
@@ -63,8 +68,9 @@ var (
 	// Dates and times (2026-11-17, 2026-11-17T18:20:25Z) are not numbers to hide.
 	dateRe = regexp.MustCompile(`\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?`)
 	// Long unbroken runs of key-like characters, and the usual key prefixes.
-	tokenRe  = regexp.MustCompile(`[A-Za-z0-9_\-]{28,}|\b(sk|pk|ghp|gho|ghs|xox[abp]|AKIA|AIza|ya29)[-_A-Za-z0-9]{6,}`)
-	secretRe = regexp.MustCompile(`(?i)\b(password|passwort|token|api[ _-]?key|secret|pin)\s*[:=]\s*\S+`)
+	longTokenRe  = regexp.MustCompile(`[A-Za-z0-9_\-]{28,}`)
+	knownTokenRe = regexp.MustCompile(`\b(sk|pk|ghp|gho|ghs|xox[abp]|AKIA|AIza|ya29)[-_A-Za-z0-9]{6,}`)
+	secretRe     = regexp.MustCompile(`(?i)\b(password|passwort|token|api[ _-]?key|secret|pin)\s*[:=]\s*\S+`)
 )
 
 // SecretShape names the first forbidden shape in s ("" = none): a full mail address, a phone
@@ -75,7 +81,7 @@ func SecretShape(s string) string {
 		return "a mail address"
 	case secretRe.MatchString(s):
 		return "a password or key"
-	case tokenRe.MatchString(s):
+	case longTokenRe.MatchString(s) || knownTokenRe.MatchString(s):
 		return "a token"
 	}
 	for _, m := range phoneRe.FindAllString(dateRe.ReplaceAllString(s, " "), -1) {
@@ -84,6 +90,16 @@ func SecretShape(s string) string {
 		}
 	}
 	return ""
+}
+
+func catalogIDShape(id string) string {
+	// Hyphenated word labels are legal in identifier fields, including
+	// memories-self-managed-context. Keep the generic free-text check and
+	// known credential prefixes as before.
+	if wordSlugRe.MatchString(id) && !knownTokenRe.MatchString(id) {
+		return ""
+	}
+	return SecretShape(id)
 }
 
 func digits(s string) int {
@@ -107,8 +123,8 @@ func oneOf(v string, set ...string) bool {
 
 // texts is every human-written string of a record, for the secret check.
 func (r Resource) texts() []string {
-	out := []string{r.ID, r.Name, r.Summary, r.Identity.Label, r.Identity.Person, r.Machine, r.Holder, r.HolderNote, r.Node,
-		r.Maintainer, r.Parent, r.How, r.Rule.Text, r.Rule.ID, r.StateNote, r.VerifiedAt, r.VerifiedBy, r.Page}
+	out := []string{r.Name, r.Summary, r.Identity.Label, r.Identity.Person, r.Machine, r.Holder, r.HolderNote, r.Node,
+		r.Maintainer, r.Group, r.How, r.Rule.Text, r.Rule.ID, r.StateNote, r.VerifiedAt, r.VerifiedBy, r.Page}
 	for _, a := range r.Actions {
 		out = append(out, a.Name, a.Note, a.Route.Tool, a.Route.To)
 	}
@@ -128,8 +144,8 @@ func (r Resource) texts() []string {
 func Validate(r Resource) error {
 	bad := func(f string, a ...any) error { return fmt.Errorf("resource %q: %s", r.ID, fmt.Sprintf(f, a...)) }
 	switch {
-	case !idRe.MatchString(r.ID):
-		return bad("the id must be 2-27 lowercase letters, digits and dashes")
+	case len(r.ID) > MaxResourceIDLength || !idRe.MatchString(r.ID):
+		return bad("the id must be 2-%d lowercase letters, digits and dashes", MaxResourceIDLength)
 	case r.Number < 0 || r.SubNumber < 0:
 		return bad("the catalog number must be positive when assigned")
 	case r.SubNumber > 0 && (r.Number == 0 || r.Parent == ""):
@@ -150,6 +166,11 @@ func Validate(r Resource) error {
 		return bad("unknown live source %q", r.Live)
 	case r.Page != "" && !strings.HasPrefix(r.Page, "/"):
 		return bad("page must be a hash path such as /usage")
+	}
+	for _, id := range []string{r.ID, r.Parent} {
+		if shape := catalogIDShape(id); shape != "" {
+			return bad("an identifier holds %s; a record names things by label only", shape)
+		}
 	}
 	for _, a := range r.Actions {
 		switch {

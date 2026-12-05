@@ -24,6 +24,7 @@ export interface ResourceAction {
 export interface Resource {
   number?: number;
   sub_number?: number;
+  group?: string;
   id: string;
   name: string;
   kind: ResourceKind;
@@ -218,7 +219,7 @@ export function filterResources(list: Resource[], query: string): Resource[] {
   const number = q.replace(/^#/, "");
   return list.filter((r) =>
     (number !== "" && (resourceNumber(r) === number || (!!r.number && String(r.number) === number))) ||
-    [r.name, r.id, r.holder, r.machine, r.holder_note, r.summary, r.rule.text, r.how, STATE_LABEL[r.state]].some((v) => v?.toLowerCase().includes(q)),
+    [r.name, r.id, r.group, r.holder, r.machine, r.holder_note, r.summary, r.rule.text, r.how, STATE_LABEL[r.state]].some((v) => v?.toLowerCase().includes(q)),
   );
 }
 
@@ -240,6 +241,17 @@ export function nestNumberedResources(list: Resource[]): { roots: Resource[]; ch
     siblings.sort((a, b) => (a.sub_number ?? 0) - (b.sub_number ?? 0));
   }
   return { roots, children };
+}
+
+export function groupNumberedChildren(children: Resource[]): Map<string, Resource[]> {
+  const groups = new Map<string, Resource[]>();
+  for (const child of children) {
+    const name = child.group?.trim() ?? "";
+    const siblings = groups.get(name) ?? [];
+    siblings.push(child);
+    groups.set(name, siblings);
+  }
+  return groups;
 }
 
 /** Whose face it shows to the world; "" when it shows none. */

@@ -21,6 +21,7 @@ import {
   countsLine,
   filterResources,
   findResource,
+  groupNumberedChildren,
   groupResources,
   holderFull,
   holderShort,
@@ -146,7 +147,12 @@ export function ResourcesPage({ id }: { id?: string }) {
                         const children = tree.children.get(r.id);
                         return line(r, children && (
                           <ul aria-label={`${r.name} entries`} className="ml-5 divide-y border-t border-l bg-muted/15 sm:ml-9">
-                            {children.map((child) => line(child, undefined, true))}
+                            {[...groupNumberedChildren(children)].map(([group, siblings]) => group ? (
+                              <li key={group}>
+                                <h4 className="px-4 pt-2 text-xs font-medium text-muted-foreground">{group}</h4>
+                                <ul aria-label={group} className="divide-y">{siblings.map((child) => line(child, undefined, true))}</ul>
+                              </li>
+                            ) : siblings.map((child) => line(child, undefined, true)))}
                           </ul>
                         ));
                       })}
@@ -204,6 +210,7 @@ function ResourceLine({ r, open, onToggle, parent, now, nested, children }: {
       {r.sub_number && !nested && parent && !open && (
         <p className="px-4 pb-3 pl-10 text-xs text-muted-foreground">
           Part of <a className="text-brand hover:underline" href={href(paths.resources(parent.id))}>{resourceNumber(parent)} {parent.name}</a>
+          {r.group && ` · ${r.group}`}
         </p>
       )}
       {open && (
@@ -252,6 +259,7 @@ function ResourceLine({ r, open, onToggle, parent, now, nested, children }: {
                 </a>
               </Row>
             )}
+            {r.group && <Row label="Group">{r.group}</Row>}
             {r.secrets && r.secrets.length > 0 && (
               <Row label="Secrets it needs">
                 {r.secrets.map(secretText).join(" · ")}

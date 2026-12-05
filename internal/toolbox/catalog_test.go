@@ -8,6 +8,29 @@ import (
 	"testing"
 )
 
+func TestLongResourceIDKeepsGroupAndRejectsTokenShapes(t *testing.T) {
+	row := Resource{ID: "memories-self-managed-context", Number: 31, SubNumber: 9, Parent: "memories",
+		Group: "Memory management", Name: "Self-managed context", Kind: KindStorage,
+		Summary: "Memory context", Identity: Identity{Who: "fleet"}, Rule: Rule{Text: "Read only."}, State: StateWorks}
+	if err := Validate(row); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded Resource
+	if err := json.Unmarshal(raw, &decoded); err != nil || decoded.Group != row.Group || decoded.ID != row.ID {
+		t.Fatalf("declaration lost metadata: %+v %v", decoded, err)
+	}
+	for _, id := range []string{"abcdefghijklmnopqrstuvwxyzabcdef", "sk-looks-like-a-credential-token"} {
+		row.ID = id
+		if err := Validate(row); err == nil {
+			t.Fatal("accepted a token-shaped resource ID")
+		}
+	}
+}
+
 func TestResourceChildNumbersArePermanentAliases(t *testing.T) {
 	parent := Resource{ID: "memories", Number: 31, Name: "Memories", Kind: KindStorage,
 		Summary: "Fleet memories", Identity: Identity{Who: "fleet"}, Rule: Rule{Text: "Read only."}, State: StateWorks}

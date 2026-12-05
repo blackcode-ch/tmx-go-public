@@ -9,6 +9,7 @@ import {
   countsLine,
   filterResources,
   findResource,
+  groupNumberedChildren,
   groupResources,
   holderFull,
   holderShort,
@@ -125,7 +126,7 @@ test("search covers names, holders, rules and the state word", () => {
 test("numbered children resolve and search as integer aliases, and nest under a visible parent", () => {
   const memories = res("memories", "storage", "works", { number: 31 });
   const one = res("memory-one", "storage", "works", { number: 31, sub_number: 1, parent: "memories" });
-  const ten = res("memory-ten", "tool", "works", { number: 31, sub_number: 10, parent: "memories" });
+  const ten = res("memory-ten", "tool", "works", { number: 31, sub_number: 10, parent: "memories", group: "Memory management" });
   const old = res("old-number", "storage", "works", { number: 30 });
   const rows = [ten, memories, old, one];
   assert.equal(resourceNumber(old), "30");
@@ -138,6 +139,8 @@ test("numbered children resolve and search as integer aliases, and nest under a 
   const family = nestNumberedResources(filterResources(rows, "31"));
   assert.deepEqual(family.roots, [memories]);
   assert.deepEqual(family.children.get("memories"), [one, ten]);
+  assert.deepEqual([...groupNumberedChildren(family.children.get("memories"))], [["", [one]], ["Memory management", [ten]]]);
+  assert.deepEqual(filterResources(rows, "memory management"), [ten]);
   assert.deepEqual(nestNumberedResources([one]).roots, [one]);
 });
 
