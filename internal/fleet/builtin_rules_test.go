@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -14,6 +15,40 @@ import (
 	"github.com/blackcode-ch/tmx-go/internal/rules/rulestest"
 	"github.com/blackcode-ch/tmx-go/internal/runner/claude"
 )
+
+func TestWindowsClaudeTerminalLaunchUsesInstructionFileAndNativeTarget(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows terminal launcher")
+	}
+	e := newUnguardedEnv(t)
+	f := e.started()
+	a, err := f.LaunchAgent(OwnerCaller, LaunchRequest{
+		ProjectID: workerProject(t, f), Name: "terminal-rules", Harness: model.HarnessClaude, Mode: model.ModeTerminal,
+		Brief: strings.Repeat("A synthetic terminal instruction.\n", 300),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := e.term.Last(a.ID).Spec
+	content, err := os.ReadFile(spec.SystemPromptFile)
+	if err != nil || !strings.Contains(string(content), "A synthetic terminal instruction.") {
+		t.Fatalf("expected complete prompt file: %v", err)
+	}
+	dir := t.TempDir()
+	native := filepath.Join(dir, "claude.exe")
+	shim := filepath.Join(dir, "claude.cmd")
+	if err := os.WriteFile(native, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(shim, []byte("\"%dp0%\\claude.exe\" %*\r\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	spec.Command = shim
+	cmd, err := harness.TerminalCommand(spec)
+	if err != nil || cmd.Path != native || !slices.Contains(cmd.Args, spec.SystemPromptFile) || slices.Contains(cmd.Args, "--append-system-prompt") {
+		t.Fatalf("expected native launcher and file argument: %v", err)
+	}
+}
 
 func TestBuiltInRulesWithoutFleetRulesSource(t *testing.T) {
 	for _, h := range []model.Harness{model.HarnessClaude, model.HarnessCodex, model.HarnessOpenCode, model.HarnessPi, model.HarnessGemini, "agy"} {

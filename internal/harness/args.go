@@ -13,6 +13,7 @@ import (
 	"github.com/blackcode-ch/tmx-go/internal/model"
 	"github.com/blackcode-ch/tmx-go/internal/runner"
 	"github.com/blackcode-ch/tmx-go/internal/runner/claude"
+	"github.com/blackcode-ch/tmx-go/internal/winshim"
 )
 
 // Command is what terminal mode runs for a harness.
@@ -35,6 +36,9 @@ func TerminalCommand(spec runner.Spec) (Command, error) {
 	switch spec.Harness {
 	case model.HarnessClaude, "":
 		c.Args = claude.TerminalArgs(spec)
+		if runtime.GOOS == "windows" {
+			c.Path, c.Args = winshim.Apply(c.Path, c.Args)
+		}
 		// No auto-update mid-session; no prompt suggestions: their grey ghost text in an empty
 		// box read as a human's draft and held mail for hours (v2, 9 Oct).
 		c.Env = []string{"DISABLE_AUTOUPDATER=1", "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false"}
