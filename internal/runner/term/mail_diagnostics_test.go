@@ -38,7 +38,7 @@ func TestMailDiagnosticsRemainReadableDuringBlockedPaste(t *testing.T) {
 		select {
 		case ev := <-p.Events():
 			if ev.Kind == runner.EvMailDelivery {
-				if ev.Delivery != "submitted" {
+				if ev.Delivery != "unconfirmed" {
 					t.Fatal(ev)
 				}
 				return
