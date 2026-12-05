@@ -265,7 +265,7 @@ func TestCrashReportsStderr(t *testing.T) {
 }
 
 func TestStopEndsOnEOF(t *testing.T) {
-	p, r := start(t, runner.Spec{})
+	p, r := start(t, runner.Spec{Env: []string{"TMXG_FAKE_CODEX_FINAL_OUTPUT=1"}})
 	r.state(model.StateIdle)
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
@@ -275,6 +275,11 @@ func TestStopEndsOnEOF(t *testing.T) {
 	}
 	if time.Since(begin) > 4*time.Second { // a -race binary lingers ~1 s at exit
 		t.Fatal("stop waited for the deadline")
+	}
+	if ev := r.until("the final output or exit", func(ev runner.Event) bool {
+		return ev.Kind == runner.EvExit || ev.Entry != nil && ev.Entry.Text == "final output before exit"
+	}); ev.Kind == runner.EvExit {
+		t.Fatal("final output was lost before the exit event")
 	}
 	if ex := r.until("the exit", func(ev runner.Event) bool { return ev.Kind == runner.EvExit }); ex.ExitCode != 0 {
 		t.Fatalf("%+v", ex)

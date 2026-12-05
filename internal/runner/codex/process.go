@@ -98,10 +98,13 @@ func (r chatRunner) Start(ctx context.Context, spec runner.Spec) (runner.Process
 	if err != nil {
 		return nil, err
 	}
-	stdout, err := cmd.StdoutPipe()
+	// Own the pipe so cmd.Wait can reap independently without closing the reader.
+	stdout, stdoutWriter, err := os.Pipe()
 	if err != nil {
+		_ = stdin.Close()
 		return nil, err
 	}
+	cmd.Stdout = stdoutWriter
 	p := &process{
 		cmd: cmd, stdin: stdin,
 		events:     make(chan runner.Event, EventBuffer),
@@ -137,8 +140,12 @@ func (r chatRunner) Start(ctx context.Context, spec runner.Spec) (runner.Process
 		}
 	}
 	if err := cmd.Start(); err != nil {
+		_ = stdin.Close()
+		_ = stdout.Close()
+		_ = stdoutWriter.Close()
 		return nil, fmt.Errorf("start codex: %w", err)
 	}
+	_ = stdoutWriter.Close()
 	started = true
 	sysinfo.RegisterChild(cmd.Process.Pid, false)
 	if spec.LowPriority {
@@ -328,15 +335,11 @@ func (p *process) Stop(ctx context.Context) error {
 }
 
 // run drains stdout and reaps the process (cmd.Wait) concurrently rather than one after the
-// other: a descendant the process spawned may have inherited the stdout handle (the default
-// on Windows unless a tool clears it, and possible for any child left unreaped on Unix) and
-// keep the pipe's write end open after the process itself is gone, so waiting for the read to
-// end on its own before reaping -- as "incorrect to call Wait before all reads from the pipe
-// have completed" in the os/exec docs would have it -- can wait forever on output that can
-// never arrive. Once cmd.Wait confirms the process itself has exited, run gives the read
-// drainGrace to end normally (preserving any output already sitting in the pipe), and only
-// past that forces it closed; a process still running is never touched this way.
+// other. A descendant may hold stdout open after the child has exited. Once Wait
+// reaps the child, give the independently owned reader time to drain buffered
+// output before closing it.
 func (p *process) run(stdout io.ReadCloser) {
+	defer stdout.Close()
 	readDone := make(chan struct{})
 	go func() {
 		defer close(readDone)

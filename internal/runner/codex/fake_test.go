@@ -53,6 +53,9 @@ func fakeCodex() {
 		note("item/"+kind, map[string]any{"threadId": thread, "turnId": fmt.Sprint(turnN), "item": it})
 	}
 	msg := func(text string) { item("completed", map[string]any{"type": "agentMessage", "text": text}) }
+	if os.Getenv("TMXG_FAKE_CODEX_FINAL_OUTPUT") == "1" {
+		defer msg("final output before exit")
+	}
 	done := func(status string, errMsg string) {
 		t := map[string]any{"id": fmt.Sprint(turnN), "status": status, "durationMs": 42}
 		if errMsg != "" {
