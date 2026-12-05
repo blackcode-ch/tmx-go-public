@@ -64,6 +64,27 @@ func mustOK(t *testing.T, cs *sdk.ClientSession, tool string, args map[string]an
 	return out
 }
 
+func TestMatrixPinFromHeadTool(t *testing.T) {
+	d := apitest.New(t)
+	ctx := context.Background()
+	owner := client.New(d.URL, d.OwnerToken)
+	var thread model.Thread
+	if err := owner.Post(ctx, "/api/threads", map[string]string{"title": "Pin target"}, &thread); err != nil {
+		t.Fatal(err)
+	}
+	out := mustOK(t, session(t, d, "head"), "matrix", map[string]any{"op": "pin", "id": thread.ID})
+	if !strings.Contains(out, `Pinned "Pin target"`) {
+		t.Fatalf("unexpected tool response: %s", out)
+	}
+	var board model.Board
+	if err := owner.Get(ctx, "/api/board", &board); err != nil {
+		t.Fatal(err)
+	}
+	if len(board.Threads) == 0 || board.Threads[0].ID != thread.ID || board.Threads[0].Position != 1 {
+		t.Fatalf("owner Board did not show pinned thread first: %+v", board.Threads)
+	}
+}
+
 func TestToolList(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
 		name := "trial-default"
