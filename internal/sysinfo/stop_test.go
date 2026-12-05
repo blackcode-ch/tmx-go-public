@@ -114,3 +114,20 @@ func TestStopProcessFixture(t *testing.T) {
 	time.Sleep(10 * time.Second)
 	os.Exit(0)
 }
+
+func TestStaleStopHandleCannotKillNewRegisteredTree(t *testing.T) {
+	old := startStopFixture(t, false)
+	if err := old.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = old.Wait()
+	replacement := startStopFixture(t, false)
+	defer func() { _ = replacement.Process.Kill(); _ = replacement.Wait() }()
+	RegisterChild(replacement.Process.Pid, false)
+	// Model OS PID reuse deterministically while keeping the original spent handle.
+	old.Process.Pid = replacement.Process.Pid
+	_ = KillStarted(old.Process) // refusing a released handle is also valid
+	if !Alive(replacement.Process.Pid) {
+		t.Fatal("stale Stop killed the replacement")
+	}
+}

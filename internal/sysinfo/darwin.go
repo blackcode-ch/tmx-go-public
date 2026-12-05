@@ -9,6 +9,28 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// Read one birth token for a seat status lookup instead of enumerating the machine.
+func darwinProcess(pid int) (int64, int8, error) {
+	k, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil {
+		return 0, 0, err
+	}
+	st := k.Proc.P_starttime
+	return int64(st.Sec)*1_000_000 + int64(st.Usec), k.Proc.P_stat, nil
+}
+func ProcessStart(pid int) int64 {
+	start, _, _ := darwinProcess(pid)
+	return start
+}
+func ProcessGone(pid int, start int64) bool {
+	actual, state, err := darwinProcess(pid)
+	if err != nil {
+		return unix.Kill(pid, 0) == unix.ESRCH
+	}
+	const zombie = 5 // SZOMB in Darwin sys/proc.h
+	return state == zombie || (actual != 0 && start != 0 && actual != start)
+}
+
 // Procs lists every process (one sysctl, pure Go).
 func Procs() ([]Proc, error) {
 	kps, err := unix.SysctlKinfoProcSlice("kern.proc.all")

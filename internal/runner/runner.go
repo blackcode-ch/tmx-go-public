@@ -64,6 +64,7 @@ type Spec struct {
 	Env             []string // extra KEY=VALUE pairs (TMXG_URL, TMXG_AGENT_ID, TMXG_AGENT_TOKEN, ...)
 	SessionID       string   // conversation to resume; "" = new conversation
 	PermissionMode  string   // claude --permission-mode
+	RequireResume   bool     // recovery must reopen the exact stored conversation
 	CodexFullAccess bool
 	AgyFullAccess   bool
 

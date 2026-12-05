@@ -2,6 +2,7 @@
 package processes
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -225,7 +226,7 @@ func (r *Registry) Promote(id, owner, project string) error {
 	return nil
 }
 
-func (r *Registry) stopMatching(match func(model.ProcessInfo) bool) {
+func (r *Registry) cancelMatching(match func(model.ProcessInfo) bool) []chan struct{} {
 	r.mu.Lock()
 	var wait []chan struct{}
 	for _, e := range r.entries {
@@ -238,13 +239,33 @@ func (r *Registry) stopMatching(match func(model.ProcessInfo) bool) {
 		}
 	}
 	r.mu.Unlock()
-	for _, done := range wait {
+	return wait
+}
+
+func (r *Registry) stopMatching(match func(model.ProcessInfo) bool) {
+	for _, done := range r.cancelMatching(match) {
 		<-done
 	}
 }
 func (r *Registry) Stop(id string) {
 	r.stopMatching(func(p model.ProcessInfo) bool { return p.ID == id })
 }
+
+// CancelOwner starts cleanup without holding the fleet lifecycle lock while tools exit.
+func (r *Registry) CancelOwner(owner string) func(context.Context) error {
+	done := r.cancelMatching(func(p model.ProcessInfo) bool { return p.OwnerID == owner && p.Category != model.CategorySystemTool })
+	return func(ctx context.Context) error {
+		for _, ch := range done {
+			select {
+			case <-ch:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		return nil
+	}
+}
+
 func (r *Registry) StopOwner(owner string) {
 	r.stopMatching(func(p model.ProcessInfo) bool { return p.OwnerID == owner && p.Category != model.CategorySystemTool })
 }

@@ -106,7 +106,7 @@ func (r chatRunner) Start(ctx context.Context, spec runner.Spec) (runner.Process
 	}
 	cmd.Stdout = stdoutWriter
 	p := &process{
-		cmd: cmd, stdin: stdin,
+		cmd: cmd, stdin: stdin, stdout: stdout,
 		events:     make(chan runner.Event, EventBuffer),
 		stderr:     &tailBuffer{max: stderrTail},
 		done:       make(chan struct{}),
@@ -115,7 +115,7 @@ func (r chatRunner) Start(ctx context.Context, spec runner.Spec) (runner.Process
 	}
 	cmd.Stderr = p.stderr
 	p.parser = &parser{
-		log: p.log, nextID: p.nextID, resumeID: spec.SessionID, threadParams: threadParams(spec),
+		log: p.log, nextID: p.nextID, resumeID: spec.SessionID, requireResume: spec.RequireResume, threadParams: threadParams(spec),
 		pending: map[string]pendingReq{}, items: map[string]wireItem{},
 	}
 	p.parser.managedMCP = harness.CodexManagedServers(spec)
@@ -146,6 +146,14 @@ func (r chatRunner) Start(ctx context.Context, spec runner.Spec) (runner.Process
 		return nil, fmt.Errorf("start codex: %w", err)
 	}
 	_ = stdoutWriter.Close()
+	p.reapGroup, err = ownGroup(cmd)
+	if err != nil {
+		_ = cmd.Process.Kill()
+		_ = stdout.Close()
+		_ = stdin.Close()
+		_ = cmd.Wait()
+		return nil, fmt.Errorf("own Codex process tree: %w", err)
+	}
 	started = true
 	sysinfo.RegisterChild(cmd.Process.Pid, false)
 	if spec.LowPriority {
@@ -182,11 +190,15 @@ func threadParams(spec runner.Spec) map[string]any {
 }
 
 type process struct {
-	guardLease *codexguard.Lease
-	cmd        *exec.Cmd
-	stdin      io.WriteCloser
-	wmu        sync.Mutex // serialises stdin writes
-	seq        atomic.Int64
+	reapGroup   func() error
+	releaseErr  error
+	stdout      io.ReadCloser
+	releaseOnce sync.Once
+	guardLease  *codexguard.Lease
+	cmd         *exec.Cmd
+	stdin       io.WriteCloser
+	wmu         sync.Mutex // serialises stdin writes
+	seq         atomic.Int64
 
 	mu     sync.Mutex // guards parser and emission order
 	parser *parser
@@ -298,12 +310,10 @@ func (p *process) interruptTurn() error {
 
 func (p *process) closeInput() {
 	p.stopOnce.Do(func() {
-		p.wmu.Lock()
+		// Close concurrently with Write so a full pipe cannot hold Stop.
 		if p.stdin != nil {
 			_ = p.stdin.Close()
-			p.stdin = nil
 		}
-		p.wmu.Unlock()
 	})
 }
 
@@ -363,6 +373,7 @@ func (p *process) run(stdout io.ReadCloser) {
 	var waitErr error
 	go func() {
 		waitErr = p.cmd.Wait()
+		p.closeInput() // unblock a parser reply if a descendant kept stdin open
 		close(reaped)
 	}()
 
@@ -380,10 +391,7 @@ func (p *process) run(stdout io.ReadCloser) {
 		}
 	}
 
-	reapGroup(p.cmd)
-	if p.guardLease != nil {
-		p.guardLease.Close()
-	}
+	p.releaseGroup()
 	ev := runner.Event{Kind: runner.EvExit, ExitCode: -1}
 	if st := p.cmd.ProcessState; st != nil {
 		ev.ExitCode = st.ExitCode()
@@ -408,6 +416,27 @@ func (p *process) run(stdout io.ReadCloser) {
 	close(p.events)
 	p.mu.Unlock()
 	close(p.done)
+}
+
+// Retire closes only resources of this generation after the fleet verifies exit.
+func (p *process) ReapDead() error { return p.releaseGroup() }
+
+func (p *process) Retire() {
+	if p.stdout != nil {
+		_ = p.stdout.Close()
+	}
+	p.closeInput()
+}
+func (p *process) releaseGroup() error {
+	p.releaseOnce.Do(func() {
+		if p.reapGroup != nil {
+			p.releaseErr = p.reapGroup()
+		}
+		if p.guardLease != nil {
+			p.guardLease.Close()
+		}
+	})
+	return p.releaseErr
 }
 
 // tailBuffer keeps the last max bytes written to it.

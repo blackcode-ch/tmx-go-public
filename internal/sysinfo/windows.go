@@ -3,6 +3,7 @@
 package sysinfo
 
 import (
+	"os"
 	"runtime"
 	"strconv"
 	"time"
@@ -105,6 +106,21 @@ func ProcessStart(pid int) int64 {
 	}
 	defer windows.CloseHandle(h)
 	return startTime(h)
+}
+
+// ProcessGone reports positive evidence of exit or PID reuse. Access denied is inconclusive.
+func ProcessGone(pid int, start int64) bool {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.SYNCHRONIZE, false, uint32(pid))
+	if err != nil {
+		return err == windows.ERROR_INVALID_PARAMETER
+	}
+	defer windows.CloseHandle(h)
+	state, err := windows.WaitForSingleObject(h, 0)
+	if err == nil && state == windows.WAIT_OBJECT_0 {
+		return true
+	}
+	actual := startTime(h)
+	return actual != 0 && start != 0 && actual != start
 }
 
 // ProcUsage reads CPU times, working set and I/O transfer counts.
@@ -242,4 +258,10 @@ func SelfCPU() time.Duration {
 		return 0
 	}
 	return filetime(k) + filetime(u)
+}
+
+func startedBirth(p *os.Process) int64 {
+	var start int64
+	_ = p.WithHandle(func(h uintptr) { start = startTime(windows.Handle(h)) })
+	return start
 }

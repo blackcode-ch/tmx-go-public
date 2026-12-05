@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/blackcode-ch/tmx-go/internal/sysinfo"
 	"os"
 	"path/filepath"
 	"slices"
@@ -82,8 +83,13 @@ func (f *Fleet) RestartAgentWith(c Caller, idOrName string, o RestartOptions) (m
 		return model.Agent{}, err
 	}
 	keep := f.holdsCapacity(id) // a running agent keeps its place
+	var previous runner.Process
 	f.mu.Lock()
 	if r := f.agents[id]; r != nil {
+		previous = r.proc
+		if !o.Fresh && r.a.State == model.StateWorking {
+			r.pinRecoverySession()
+		}
 		err = f.launchAdmissionLocked(r.a)
 	} else {
 		err = errf(KindNotFound, "no agent %q", id)
@@ -97,6 +103,11 @@ func (f *Fleet) RestartAgentWith(c Caller, idOrName string, o RestartOptions) (m
 	f.stopProcessChecked(f.ctx, id, true, true, nil)
 	f.mu.Lock()
 	r := f.agents[id]
+	if r != nil && r.proc != nil && (r.proc == previous || r.stopping || r.retiring != nil) {
+		pid := r.a.PID
+		f.mu.Unlock()
+		return model.Agent{}, errf(KindConflict, "restart could not stop the previous harness PID %d", pid)
+	}
 	if r != nil && (r.hostUnknown || r.hostStopping) {
 		why := r.a.Error
 		f.mu.Unlock()
@@ -143,6 +154,7 @@ func (f *Fleet) freshenSessionLocked(id string) error {
 		return err
 	}
 	r.a = next
+	r.recoverySession = ""
 	r.sessionConfirmed = false
 	f.bus.Publish(model.BusEvent{Type: model.EvAgentUpdated, AgentID: next.ID, ProjectID: next.ProjectID, Data: next})
 	return nil
@@ -272,6 +284,10 @@ func (f *Fleet) startAgentOpts(id, prompt string, o startOpts) error {
 		f.mu.Unlock()
 		return errf(KindConflict, "the daemon is shutting down")
 	}
+	if o.reattach && r.a.Desired != "running" {
+		f.mu.Unlock()
+		return nil
+	}
 	if o.wakeForMail && !f.shelvedMailReadyLocked(r) {
 		f.mu.Unlock()
 		return nil
@@ -309,6 +325,7 @@ func (f *Fleet) startAgentOpts(id, prompt string, o startOpts) error {
 	wasShelved, wasDone := r.a.ShelvedAt, r.a.DoneAt
 	if o.deliberate {
 		r.recovery.cancel(true)
+		r.stallRestarted = false
 		r.a.ShelvedAt, r.a.DoneAt = 0, 0
 	}
 	if queued, err := f.admitLocked(r, o, prompt); queued || err != nil {
@@ -344,6 +361,7 @@ func (f *Fleet) startAgentOpts(id, prompt string, o startOpts) error {
 	case model.HarnessGemini, "agy", "antigravity":
 		spec.InitialPrompt = "[tmx instructions]\n" + spec.SystemPrompt + "\n\n" + prompt
 	}
+	r.recoveryConfirmed = false
 	r.starting, r.stopping = true, false
 	r.a.Desired, r.a.State, r.a.Error = "running", model.StateStarting, ""
 	r.updateActivity, r.updateIdleAt = time.Now(), time.Time{}
@@ -376,7 +394,23 @@ func (f *Fleet) startAgentOpts(id, prompt string, o startOpts) error {
 	r.proc, r.done = proc, make(chan struct{})
 	r.procStarted = model.Now()
 	r.instructionsDue = r.sessionConfirmed // a resumed conversation: see instructionsLocked
-	r.a.PID = proc.PID()
+	r.bindProcess(proc)
+	if r.recoveryEvidence != "" && r.a.Desired == "running" {
+		msg := fmt.Sprintf("%s. Replacement admitted with PID %d (start %d), requested conversation %s. In-flight work was interrupted and may need follow-up.", r.recoveryEvidence, r.a.PID, r.pidStart, spec.SessionID)
+		// Admit mail immediately, independently of the next watch digest tick.
+		if f.watch.board.on() {
+			f.watch.board.report(model.WatchItem{Note: true, Text: msg})
+		}
+		f.goTracked(func() { f.deliverWatch(msg, true) })
+		leadID := r.a.ParentID
+		if project := f.projects[r.a.ProjectID]; project != nil && project.LeadID != "" {
+			leadID = project.LeadID
+		}
+		if lead := f.agents[leadID]; lead != nil && !isHead(lead) {
+			id := lead.a.ID
+			f.goTracked(func() { f.deliverWatchTo(id, msg, true) })
+		}
+	}
 	f.saveAgentLocked(r)
 	done := r.done
 	stopNow := r.a.Desired == "stopped" // a stop came in while starting
@@ -424,7 +458,14 @@ func (f *Fleet) stopProcessChecked(ctx context.Context, id string, keepDesired, 
 	f.beforeStopLocked(r)
 	f.stopHoldsLocked(id) // guard.go: a hook waiting on a hold would keep the harness from exiting
 	// Serialize ownership transfers with stop. This also covers already-exited agents.
-	f.processes.StopOwner(id)
+	waitTools := f.processes.CancelOwner(id)
+	defer func() {
+		waitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopWaitMax)
+		defer cancel()
+		if err := waitTools(waitCtx); err != nil {
+			f.log.Warn("owned tools still stopping", "agent", id, "err", err)
+		}
+	}()
 	proc, done := r.proc, r.done
 	if proc == nil {
 		if r.hostUnknown && stopUnknown {
@@ -447,21 +488,113 @@ func (f *Fleet) stopProcessChecked(ctx context.Context, id string, keepDesired, 
 		return
 	}
 	r.stopping = true
+	if r.retiring != nil {
+		select {
+		case <-r.retiring.done:
+			r.reapAttempts = 0
+			r.retiring = nil
+		default:
+		}
+	}
+	if r.deadPID() {
+		retire := f.retireDeadLocked(r)
+		f.mu.Unlock()
+		retire.wait(ctx)
+		return
+	}
 	f.saveAgentLocked(r)
+	pid, start := r.a.PID, r.pidStart
+	f.mu.Unlock()
+	f.stopAndObserve(ctx, r, proc, done, pid, start)
+}
+
+func (f *Fleet) stopAndObserve(ctx context.Context, r *agentRec, proc runner.Process, done <-chan struct{}, pid int, start int64) {
+	f.mu.Lock()
+	id := r.a.ID
 	f.mu.Unlock()
 
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopGrace)
 	defer cancel()
-	if err := proc.Stop(sctx); err != nil {
-		f.log.Warn("stop agent", "agent", id, "err", err)
+	// A runner can be blocked inside Stop itself (including a pipe write).
+	// Observe its recorded process independently while the runner unwinds.
+	var reap func() error
+	if start > 0 {
+		reap, _ = sysinfo.PinStopTree(pid, start)
 	}
-	select {
-	case <-done:
-	case <-time.After(stopWaitMax):
-		f.log.Warn("agent event loop did not end after stop", "agent", id)
+	if reap != nil {
+		defer reap()
 	}
-	// Confirmed exit cleanup runs in handleExit under mu. A timed-out Stop
-	// must not delete credentials from a still-running or replacement process.
+	force := sctx.Done()
+	stopped := make(chan error, 1)
+	go func() { stopped <- proc.Stop(sctx) }()
+	poll := time.NewTicker(200 * time.Millisecond)
+	defer poll.Stop()
+	deadline := time.NewTimer(stopGrace + stopWaitMax)
+	defer deadline.Stop()
+	for {
+		select {
+		case <-done:
+			f.mu.Lock()
+			retire := r.retiring
+			f.mu.Unlock()
+			if retire != nil {
+				retire.wait(ctx)
+			}
+			return
+		case err := <-stopped:
+			if err != nil {
+				f.log.Warn("stop agent", "agent", id, "err", err)
+			}
+			stopped = nil
+		case <-poll.C:
+			f.mu.Lock()
+			if r.proc != proc {
+				f.mu.Unlock()
+				return
+			}
+			if r.deadPID() {
+				retire := f.retireDeadLocked(r)
+				f.mu.Unlock()
+				retire.wait(ctx)
+				return
+			}
+			f.mu.Unlock()
+		case <-force:
+			force = nil
+			f.mu.Lock()
+			if r.proc == proc && r.a.Desired == "running" {
+				evidence := fmt.Sprintf("%s: Stop exceeded %s on PID %d (start %d); forcing OS cleanup", r.a.Name, stopGrace, pid, start)
+				if r.recoveryEvidence == "" {
+					r.recoveryEvidence = evidence
+				}
+				f.livenessAlertLocked(evidence)
+			}
+			f.mu.Unlock()
+			if reap != nil {
+				if err := reap(); err != nil {
+					f.log.Warn("force-reap harness tree", "agent", id, "err", err)
+				}
+			} else if owned, ok := sysinfo.RegisteredRoot(pid); ok && owned.Start == start {
+				if err := sysinfo.KillExact(owned); err != nil {
+					f.log.Warn("force-reap harness", "agent", id, "err", err)
+				}
+			}
+		case <-deadline.C:
+			f.mu.Lock()
+			if r.proc == proc {
+				if r.deadPID() {
+					f.retireDeadLocked(r)
+				} else {
+					r.a.Error = fmt.Sprintf("Stop timed out for PID %d (start %d); process still present", pid, start)
+					r.a.State = model.StateError
+					f.livenessAlertLocked(r.a.Name + ": " + r.a.Error)
+					f.saveAgentLocked(r)
+				}
+			}
+			f.mu.Unlock()
+			return
+		}
+	}
 }
 
 // deleteCodexGuardAuth removes a stopped (or soon-to-be-removed) agent's isolated copy of the
@@ -585,7 +718,7 @@ func (f *Fleet) specLocked(r *agentRec, ext extServers) (runner.Spec, error) {
 	env := []string{EnvURL + "=" + f.opts.URL, EnvAgent + "=" + a.ID, EnvToken + "=" + r.token}
 	spec := runner.Spec{
 		AgentID: a.ID, Name: a.Name, Harness: a.Harness, Mode: a.Mode, Model: a.Model,
-		Cwd: a.Cwd, Env: env,
+		Cwd: a.Cwd, Env: env, RequireResume: r.recoverySession != "" && r.recoverySession == a.SessionID,
 	}
 	if f.hostedLocked(a) {
 		spec.HostDir, spec.HostExe, spec.HostToken = f.hostDir(a.ID), f.opts.HostExecutable, r.token

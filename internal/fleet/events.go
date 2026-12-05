@@ -18,7 +18,19 @@ func (f *Fleet) consume(r *agentRec, proc runner.Process, done chan struct{}) {
 	id := r.a.ID
 	f.mu.Unlock()
 	exited := false
-	for ev := range proc.Events() {
+	events := proc.Events()
+consume:
+	for {
+		var ev runner.Event
+		select {
+		case <-f.ctx.Done():
+			return
+		case next, ok := <-events:
+			if !ok {
+				break consume
+			}
+			ev = next
+		}
 		if ev.Kind == runner.EvExit {
 			exited = true
 			f.handleExit(r, proc, ev.ExitCode, ev.Err)
@@ -41,6 +53,20 @@ func (f *Fleet) handleEvent(r *agentRec, proc runner.Process, ev runner.Event) (
 	defer f.mu.Unlock()
 	if r.proc != proc || f.agents[r.a.ID] != r {
 		return false // a stale process (restarted or removed agent)
+	}
+	switch ev.Kind {
+	case runner.EvOutput, runner.EvTimeline, runner.EvProgress, runner.EvUsage:
+		r.lastProgress = time.Now()
+	case runner.EvState:
+		if ev.State != r.a.State {
+			r.lastProgress = time.Now()
+		}
+	}
+	if r.recoveryEvidence != "" && (r.recoverySession == "" || r.recoveryConfirmed) && (ev.Kind == runner.EvOutput || ev.Kind == runner.EvTimeline || ev.Kind == runner.EvProgress) {
+		proof := fmt.Sprintf("%s; replacement PID %d (start %d) on session %s reported %s", r.recoveryEvidence, r.a.PID, r.pidStart, r.a.SessionID, ev.Kind)
+		f.livenessAlertLocked(proof)
+		f.appendLocked(r, model.TimelineEntry{Kind: model.EntrySystem, Text: proof})
+		r.recoveryEvidence = ""
 	}
 	f.observeTasksLocked(r, ev)
 	switch ev.Kind {
@@ -98,6 +124,12 @@ func (f *Fleet) handleEvent(r *agentRec, proc runner.Process, ev runner.Event) (
 		}
 		return st == model.StateIdle
 	case runner.EvTimeline:
+		if ev.Entry != nil && ev.Entry.Kind == model.EntryResult {
+			r.stallRestarted = false
+			if r.recoveryConfirmed {
+				r.recoverySession = ""
+			}
+		}
 		// The fleet records user turns itself (with sender meta) when it sends them, so a
 		// runner's echo of the sent text would be a duplicate. What someone typed into the
 		// agent's own screen (meta source "screen") only the runner knows: a new turn.
@@ -123,6 +155,19 @@ func (f *Fleet) handleEvent(r *agentRec, proc runner.Process, ev runner.Event) (
 			f.cancelPermissionLocked(r, ev.Approval.ID)
 		}
 	case runner.EvSession:
+		if r.recoverySession != "" {
+			if ev.SessionID != r.recoverySession {
+				if !r.stopping {
+					r.stopping = true
+					r.a.Desired = "stopped"
+					f.livenessAlertLocked(fmt.Sprintf("%s recovery expected conversation %s, harness returned %s", r.a.Name, r.recoverySession, ev.SessionID))
+					done, pid, start := r.done, r.a.PID, r.pidStart
+					f.goTracked(func() { f.stopAndObserve(f.ctx, r, proc, done, pid, start) })
+				}
+				return false
+			}
+			r.recoveryConfirmed = true
+		}
 		if origin := r.accountOrigin; origin != nil && origin.resume && ev.SessionID != "" && ev.SessionID != origin.session {
 			if !origin.rejected {
 				origin.rejected = true
@@ -149,6 +194,9 @@ func (f *Fleet) handleEvent(r *agentRec, proc runner.Process, ev runner.Event) (
 			f.saveAgentLocked(r)
 		}
 	case runner.EvUsage:
+		if ev.Turns > 0 {
+			r.stallRestarted = false
+		}
 		// Each result's cost and turns are counted as that turn's and added (claude's
 		// total_cost_usd is not verified to be cumulative across turns or --resume).
 		if r.a.Profile != model.FreeWorkerProfile {
@@ -176,6 +224,12 @@ func (f *Fleet) handleEvent(r *agentRec, proc runner.Process, ev runner.Event) (
 func (f *Fleet) handleExit(r *agentRec, proc runner.Process, code int, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if r.retiring == nil {
+		f.handleExitLocked(r, proc, code, err)
+	}
+}
+
+func (f *Fleet) handleExitLocked(r *agentRec, proc runner.Process, code int, err error) {
 	if r.proc != proc {
 		return
 	}
@@ -186,7 +240,7 @@ func (f *Fleet) handleExit(r *agentRec, proc runner.Process, code int, err error
 	}
 	f.deleteCodexGuardAuth(r.a.ID)
 	f.observeTasksLocked(r, runner.Event{Kind: runner.EvExit})
-	f.processes.StopOwner(r.a.ID)
+	f.processes.CancelOwner(r.a.ID)
 	if ids, receiptErr := f.st.PendingMailReceipts(r.a.ID); receiptErr == nil {
 		f.mailReceiptLocked(r.a.ID, ids, "unconfirmed")
 	} else {
@@ -205,8 +259,18 @@ func (f *Fleet) handleExit(r *agentRec, proc runner.Process, code int, err error
 		f.log.Error("recover unpasted menu mail", "err", receiptErr)
 	}
 
+	if r.a.Desired == "running" && (!r.stopping || r.recoveryEvidence != "") {
+		if r.a.State == model.StateWorking && !conversationLost(err) {
+			r.pinRecoverySession()
+		}
+		if r.recoveryEvidence == "" {
+			r.recoveryEvidence = fmt.Sprintf("%s: previous PID %d (start %d) exited with code %d (%v)", r.a.Name, r.a.PID, r.pidStart, code, err)
+		}
+	}
 	r.proc = nil
 	r.a.PID = 0
+	r.mailHandoff = false
+	r.ownerMailInterrupt, r.ownerMailTurn = nil, nil
 	if r.token != "" {
 		delete(f.tokens, r.token)
 		r.token = ""

@@ -178,6 +178,7 @@ func (f *Fleet) watchSample(s model.WatchSample) {
 func (f *Fleet) watchCrashLocked(r *agentRec, cause, reason string, attempt int, delay time.Duration) {
 	b := f.watch.board
 	if !b.on() {
+		f.livenessAlertLocked(fmt.Sprintf("%s died (%s); automatic recovery attempt %d, delay %s. %s", r.a.Name, cause, attempt, delay, reason))
 		return
 	}
 	name := r.a.Name
@@ -196,7 +197,7 @@ func (f *Fleet) watchCrashLocked(r *agentRec, cause, reason string, attempt int,
 		return
 	}
 	b.count(watchEvRestart)
-	b.report(model.WatchItem{Note: true, Text: fmt.Sprintf("%s died (%s); automatic restart %d in %s", name, cause, attempt, delay)})
+	b.report(model.WatchItem{Note: true, Urgent: true, Text: fmt.Sprintf("%s died (%s); automatic restart %d in %s", name, cause, attempt, delay)})
 }
 
 // watchRestartFailedLocked: the automatic restart itself was refused; the agent stays stopped.
@@ -389,20 +390,29 @@ func (f *Fleet) watchSummary() func(map[string]int) []string {
 // nothing, when there is no head or an earlier watch message still waits in the head's
 // mailbox: at most one waits at any time, so a head that is away comes back to one message.
 func (f *Fleet) deliverWatch(body string, urgent bool) bool {
+	return f.deliverWatchTo("", body, urgent)
+}
+
+func (f *Fleet) deliverWatchTo(recipient, body string, urgent bool) bool {
 	f.mu.Lock()
 	h := f.headLocked()
+	if recipient != "" {
+		h = f.agents[recipient]
+	}
 	if h == nil || f.closed {
 		f.mu.Unlock()
 		return false
 	}
 	id := h.a.ID
 	waiting, err := f.st.ListMessages(store.MessageFilter{From: model.WatchParty, To: id, State: model.MsgQueued, Limit: 1})
-	if err != nil || len(waiting) > 0 {
+	if err != nil || (len(waiting) > 0 && !urgent) {
 		f.mu.Unlock()
 		return false
 	}
 	// Monitor context belongs to the watch's own digest, never an owner turn.
-	body += f.fleetStatePromptLocked()
+	if recipient == "" {
+		body += f.fleetStatePromptLocked()
+	}
 	if len(body) > MaxBodyBytes {
 		body = body[:MaxBodyBytes-40] + "\n[… cut by tmx]"
 	}

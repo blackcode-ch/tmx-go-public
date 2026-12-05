@@ -195,11 +195,21 @@ type agentRec struct {
 	codexLost bool
 	// procStarted: when this daemon started the process that runs now (ms; 0 = none, or one
 	// that was reattached). Mail claimed since then was written to that process and no other.
-	procStarted  int64
-	waiting      int // pending permission approvals
-	terms        map[*TerminalSub]struct{}
-	humanInputAt time.Time // the owner last typed into its terminal
-	retryMail    bool      // a delivery retry (after human typing) is scheduled
+	pidStart          int64
+	lastProgress      time.Time
+	lastUsage         map[sysinfo.Proc]sysinfo.Usage
+	stallHandled      bool
+	stallRestarted    bool
+	recoveryEvidence  string
+	recoverySession   string // native conversation pinned across recovery attempts
+	recoveryConfirmed bool
+	retiring          *seatRetirement
+	reapAttempts      int
+	procStarted       int64
+	waiting           int // pending permission approvals
+	terms             map[*TerminalSub]struct{}
+	humanInputAt      time.Time // the owner last typed into its terminal
+	retryMail         bool      // a delivery retry (after human typing) is scheduled
 	// instructionsDue: after a start on an earlier conversation, a harness that takes its
 	// instructions at launch (Claude, Codex) gets them again, with the project's CLAUDE.md
 	// pointer, in front of its next prompt or mail (harness.go resumedNoteLocked). And:
@@ -301,7 +311,12 @@ func New(opts Options) (*Fleet, error) {
 		// Fae workers only record a session after OpenCode creates it. Their TUI can
 		// have a resumable session before tmx has recorded a turn in its timeline.
 		confirmed := a.SessionID != "" && (talked || (a.Harness == model.HarnessOpenCode && a.Profile == model.FreeWorkerProfile))
-		f.agents[a.ID] = &agentRec{a: a, seq: seq, handoverState: a.State, sessionConfirmed: confirmed}
+		rec := &agentRec{a: a, seq: seq, handoverState: a.State, sessionConfirmed: confirmed}
+		if a.Desired == "running" && a.State == model.StateWorking && a.SessionID != "" {
+			rec.sessionConfirmed = true
+			rec.pinRecoverySession()
+		}
+		f.agents[a.ID] = rec
 	}
 	projects, err := f.st.ListProjects()
 	if err != nil {
@@ -423,7 +438,7 @@ func (f *Fleet) Snapshot() (model.Snapshot, error) {
 func (f *Fleet) agentsLocked() []model.Agent {
 	out := make([]model.Agent, 0, len(f.agents))
 	for _, r := range f.agents {
-		out = append(out, r.a)
+		out = append(out, r.liveView())
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].CreatedAt != out[j].CreatedAt {
@@ -456,7 +471,7 @@ func (f *Fleet) Agent(idOrName string) (model.Agent, error) {
 	if err != nil {
 		return model.Agent{}, err
 	}
-	return r.a, nil
+	return r.liveView(), nil
 }
 
 // Project returns a project by ID or slug.
@@ -527,17 +542,21 @@ func (f *Fleet) headLocked() *agentRec {
 func (f *Fleet) saveAgentLocked(r *agentRec) {
 	if r.updateState != r.a.State {
 		r.updateTurnActivity = time.Now()
+		if r.a.State == model.StateWorking {
+			r.lastProgress = time.Now()
+		}
 		r.updateState = r.a.State
 	}
 	r.a.UpdatedAt = model.Now()
-	stored := r.a
+	view := r.liveView()
+	stored := view
 	if origin := r.accountOrigin; origin != nil {
 		stored.Account, stored.SessionID = origin.account, origin.session
 	}
 	if err := f.st.PutAgent(stored); err != nil {
 		f.log.Error("store agent", "agent", r.a.Name, "err", err)
 	}
-	f.bus.Publish(model.BusEvent{Type: model.EvAgentUpdated, AgentID: r.a.ID, ProjectID: r.a.ProjectID, Data: r.a})
+	f.bus.Publish(model.BusEvent{Type: model.EvAgentUpdated, AgentID: r.a.ID, ProjectID: r.a.ProjectID, Data: view})
 }
 
 func (f *Fleet) saveProjectLocked(p *model.Project) error {

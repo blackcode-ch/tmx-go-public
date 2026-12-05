@@ -199,7 +199,14 @@ var (
 	killHost    = func(in info) error { return sysinfo.KillHost(in.PID, in.Start, in.Image) }
 	killProgram = func(in info) error {
 		sysinfo.RegisterHosted(in.ChildPID, in.PID, in.Start, false)
-		return sysinfo.KillTree(in.ChildPID) // only a verified child of that host
+		if in.ChildStart != 0 {
+			finish, err := sysinfo.PinStopTree(in.ChildPID, in.ChildStart)
+			if err != nil {
+				return err
+			}
+			return finish()
+		}
+		return sysinfo.KillTree(in.ChildPID) // legacy host without a recorded child birth
 	}
 	// childOfHost: the program may still run under its host (unsure counts as yes).
 	childOfHost = func(in info) bool {
@@ -209,7 +216,7 @@ var (
 		}
 		for _, p := range rows {
 			if p.PID == in.ChildPID {
-				return p.PPID == in.PID
+				return p.PPID == in.PID && (in.ChildStart == 0 || p.Start == in.ChildStart)
 			}
 		}
 		return false
@@ -312,6 +319,29 @@ func (c *Conn) Kill()      { _ = c.send(frameKill, nil) }
 
 // PID is the program's (not the host's).
 func (c *Conn) PID() int { return c.in.ChildPID }
+
+// PIDStart is the birth of the child as recorded by its own host at launch.
+func (c *Conn) PIDStart() int64 { return c.in.ChildStart }
+
+// Retire a connection whose harness identity the fleet confirmed is gone.
+// Address the old host by its birth and image even if its directory now has a replacement.
+func (c *Conn) Retire() {
+	_ = c.out.Close()
+	_ = c.conn.Close()
+}
+func (c *Conn) ReapDead() error {
+	if alive(c.in) == hostGone {
+		return nil
+	}
+	err := killHost(c.in)
+	if waitHostGone(c.in, 2*time.Second, 50*time.Millisecond, time.Now, time.Sleep) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("session host PID %d (start %d) still present", c.in.PID, c.in.Start)
+}
 
 // HostPID and HostStart identify the host process (sysinfo.RegisterHosted).
 func (c *Conn) HostPID() int     { return c.in.PID }
