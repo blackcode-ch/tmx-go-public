@@ -19,9 +19,13 @@ func TestTerminalViewerRepliesDoNotDelayOwnerMail(t *testing.T) {
 		t.Fatalf("viewer counted as typing: %v %q", at, p.Written())
 	}
 	msg, err := f.SendOwner(a.ID, "phone message after passive viewing", "")
-	if err != nil || msg.State != model.MsgDelivered || len(p.Sent()) != 1 {
+	if err != nil || len(p.Sent()) != 1 {
 		t.Fatalf("phone held: %+v %v", msg, err)
 	}
+	eventually(t, "native owner receipt", func() bool {
+		got, _ := f.message(msg.ID)
+		return got.State == model.MsgDelivered
+	})
 	if err := f.TerminalInput(OwnerCaller, a.ID, []byte("\x1b[1;1Rhuman draft\x1b[A")); err != nil {
 		t.Fatal(err)
 	}

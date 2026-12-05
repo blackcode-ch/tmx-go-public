@@ -48,6 +48,10 @@ func TestMailRetryIdentityConcurrentAndPersistent(t *testing.T) {
 	if n := len(e.chat.Last(a.ID).Sent()); n != 1 {
 		t.Fatalf("effects %d", n)
 	}
+	eventually(t, "native receipt before restart", func() bool {
+		m, _ := f.message(id)
+		return m.Receipt == "submitted"
+	})
 	changed := request
 	changed.Body = "different"
 	if _, err := f.SendMessage(OwnerCaller, changed); KindOf(err) != KindConflict {
@@ -63,7 +67,7 @@ func TestMailRetryIdentityConcurrentAndPersistent(t *testing.T) {
 	}
 	f = e.fleet()
 	m, err := f.SendMessage(OwnerCaller, request)
-	if err != nil || m.ID != id || m.Receipt != "accepted" {
+	if err != nil || m.ID != id || m.Receipt != "submitted" {
 		t.Fatalf("restart: %+v %v", m, err)
 	}
 }
@@ -78,7 +82,7 @@ func TestMailRetryScopeReplyAndReceipts(t *testing.T) {
 	f.mu.Unlock()
 	req := SendRequest{To: b.ID, Body: "question", RetryID: "shared"}
 	m, err := f.SendMessage(AgentCaller(a.ID), req)
-	if err != nil || m.Receipt != "accepted" {
+	if err != nil || m.Receipt != "queued" {
 		t.Fatalf("queued: %+v %v", m, err)
 	}
 	owner, err := f.SendMessage(OwnerCaller, req)
@@ -89,12 +93,24 @@ func TestMailRetryScopeReplyAndReceipts(t *testing.T) {
 	f.agents[b.ID].a.State = model.StateIdle
 	f.mu.Unlock()
 	f.tryDeliver(b.ID)
+	eventually(t, "owner receipt at first idle", func() bool {
+		got, _ := f.message(owner.ID)
+		return got.Receipt == "submitted"
+	})
+	if got, _ := f.message(m.ID); got.Receipt != "queued" {
+		t.Fatalf("agent message bypassed owner turn: %+v", got)
+	}
+	e.term.Last(b.ID).State(model.StateIdle)
+	eventually(t, "native receipt before retry", func() bool {
+		got, _ := f.message(m.ID)
+		return got.Receipt == "submitted"
+	})
 	again, err := f.SendMessage(AgentCaller(a.ID), req)
-	if err != nil || again.ID != m.ID || again.Receipt != "accepted" {
+	if err != nil || again.ID != m.ID || again.Receipt != "submitted" {
 		t.Fatalf("retry after effect: %+v %v", again, err)
 	}
-	// Two writes, each once: the owner's message was typed at once into the working agent, the
-	// agent's mail when it became idle; the retry added none.
+	// Two writes, each once: owner priority at the first idle boundary, then agent
+	// mail at the next idle boundary. The retry adds no write.
 	if sent := e.term.Last(b.ID).Sent(); len(sent) != 2 || !strings.Contains(sent[1], "question") || strings.Count(strings.Join(sent, "\n"), "question") != 2 {
 		t.Fatalf("writes: %q", sent)
 	}
@@ -126,8 +142,24 @@ func TestMailRetryScopeReplyAndReceipts(t *testing.T) {
 	}
 }
 
+type pendingReceiptRunner struct{ runner.Runner }
+
+func (r pendingReceiptRunner) Start(ctx context.Context, spec runner.Spec) (runner.Process, error) {
+	p, err := r.Runner.Start(ctx, spec)
+	if err != nil {
+		return nil, err
+	}
+	return pendingReceiptProcess{p}, nil
+}
+
+type pendingReceiptProcess struct{ runner.Process }
+
+// A successful write does not establish native submission in this fixture.
+func (p pendingReceiptProcess) SendMail(text string, _ []string) error { return p.Send(text) }
+
 func TestMailUncertainEffectNeverReplayed(t *testing.T) {
 	e := newUnguardedEnv(t)
+	e.chatRunner = pendingReceiptRunner{e.chat}
 	f := e.started()
 	a, _ := f.LaunchAgent(OwnerCaller, LaunchRequest{ProjectID: workerProject(t, f), Name: "target"})
 	req := SendRequest{To: a.ID, Body: "effect", RetryID: "uncertain"}
@@ -151,6 +183,7 @@ func TestMailUncertainEffectNeverReplayed(t *testing.T) {
 
 func TestMailProcessExitClosesPendingReceipt(t *testing.T) {
 	e := newUnguardedEnv(t)
+	e.chatRunner = pendingReceiptRunner{e.chat}
 	f := e.started()
 	a, err := f.LaunchAgent(OwnerCaller, LaunchRequest{ProjectID: workerProject(t, f), Name: "target"})
 	if err != nil {
@@ -160,10 +193,12 @@ func TestMailProcessExitClosesPendingReceipt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.st.SetMessageReceipt(m.ID, "dispatching", model.Now()); err != nil {
-		t.Fatal(err)
+	p := e.chat.Last(a.ID)
+	got, err := f.message(m.ID)
+	if err != nil || got.Receipt != "dispatching" || len(p.Sent()) != 1 {
+		t.Fatalf("write without native receipt: %+v %v", got, err)
 	}
-	e.chat.Last(a.ID).Exit(0, nil)
+	p.Exit(0, nil)
 	eventually(t, "uncertain receipt after exit", func() bool { got, _ := f.message(m.ID); return got.Receipt == "unconfirmed" })
 }
 

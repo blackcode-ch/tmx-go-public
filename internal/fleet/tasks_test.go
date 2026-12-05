@@ -23,6 +23,14 @@ func taskTarget(t *testing.T, f *Fleet) model.Agent {
 	return a
 }
 
+func waitTaskRunning(t *testing.T, f *Fleet, id string) {
+	t.Helper()
+	eventually(t, "task native admission", func() bool {
+		got, err := f.GetTask(OwnerCaller, id)
+		return err == nil && got.Task.State == "running"
+	})
+}
+
 func TestTaskObservationWindow(t *testing.T) {
 	e := newUnguardedEnv(t)
 	f := e.started()
@@ -31,6 +39,7 @@ func TestTaskObservationWindow(t *testing.T) {
 	if _, err := f.PostTask(OwnerCaller, req); err != nil {
 		t.Fatal(err)
 	}
+	waitTaskRunning(t, f, req.ID)
 	f.mu.Lock()
 	record, err := f.st.Task(req.ID)
 	if err == nil {
@@ -61,9 +70,10 @@ func TestTaskReplayAndObservedTurn(t *testing.T) {
 	a := taskTarget(t, f)
 	req := TaskRequest{ID: "123456789abc", To: "target@testbox", Body: "one assigned turn", From: "companion"}
 	out, err := f.PostTask(OwnerCaller, req)
-	if err != nil || out.Task.State != "running" || out.Task.Verified || out.Task.Sender != "companion@testbox" {
+	if err != nil || out.Task.Verified || out.Task.Sender != "companion@testbox" {
 		t.Fatalf("%+v %v", out, err)
 	}
+	waitTaskRunning(t, f, req.ID)
 	const n = 6
 	var wg sync.WaitGroup
 	for i := 0; i < n; i++ {
@@ -140,6 +150,7 @@ func TestTaskAuthorityAndSeparateOwnerTurns(t *testing.T) {
 	f.agents[a.ID].a.State = model.StateIdle
 	f.mu.Unlock()
 	f.tryDeliver(a.ID)
+	waitTaskRunning(t, f, req.ID)
 	for id, state := range map[string]string{req.ID: "running", second.ID: "queued"} {
 		got, err := f.GetTask(OwnerCaller, id)
 		if err != nil || got.Task.State != state {
