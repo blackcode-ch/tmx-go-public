@@ -8,6 +8,7 @@ import (
 	"github.com/blackcode-ch/tmx-go/internal/sysinfo"
 	"golang.org/x/sys/windows"
 	"os/exec"
+	"time"
 	"unsafe"
 )
 
@@ -24,7 +25,7 @@ func kill(cmd *exec.Cmd)      { killTree(cmd) }
 
 // Assign the suspended child before it can create descendants. Closing the last
 // job handle ends those descendants even after the original PID is gone.
-func ownGroup(cmd *exec.Cmd) (func(), error) {
+func ownGroup(cmd *exec.Cmd) (func() error, error) {
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
 		return nil, err
@@ -52,7 +53,30 @@ func ownGroup(cmd *exec.Cmd) (func(), error) {
 		closeJob()
 		return nil, err
 	}
-	return closeJob, nil
+	return func() error {
+		defer closeJob()
+		if err := windows.TerminateJobObject(job, 1); err != nil {
+			return err
+		}
+		// JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, as specified by Win32.
+		var counts struct {
+			TotalUserTime, TotalKernelTime, PeriodUserTime, PeriodKernelTime int64
+			PageFaults, TotalProcesses, ActiveProcesses, TerminatedProcesses uint32
+		}
+		until := time.Now().Add(2 * time.Second)
+		for {
+			if err := windows.QueryInformationJobObject(job, windows.JobObjectBasicAccountingInformation, uintptr(unsafe.Pointer(&counts)), uint32(unsafe.Sizeof(counts)), nil); err != nil {
+				return err
+			}
+			if counts.ActiveProcesses == 0 {
+				return nil
+			}
+			if time.Now().After(until) {
+				return fmt.Errorf("%d processes still active in Codex job", counts.ActiveProcesses)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}, nil
 }
 
 func killTree(cmd *exec.Cmd) {

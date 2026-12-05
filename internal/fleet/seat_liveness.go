@@ -1,6 +1,7 @@
 package fleet
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -28,6 +29,7 @@ func (r *agentRec) bindProcess(proc runner.Process) {
 	}
 	r.lastProgress = time.Now()
 	r.lastUsage = nil
+	r.reapAttempts = 0
 	r.stallHandled = false
 }
 
@@ -136,17 +138,94 @@ func (f *Fleet) checkSeatLiveness(now time.Time) {
 	}
 }
 
-func (f *Fleet) retireDeadLocked(r *agentRec) {
-	err := fmt.Errorf("%s harness PID %d (start %d) is gone", r.a.Name, r.a.PID, r.pidStart)
+type seatRetirement struct {
+	failed bool // guarded by Fleet.mu
+	done   chan struct{}
+}
+
+func (r *seatRetirement) wait(ctx context.Context) {
+	select {
+	case <-r.done:
+	case <-ctx.Done():
+	case <-time.After(reapDeadline + retireTransportGrace + time.Second):
+	}
+}
+
+const (
+	reapDeadline         = 5 * time.Second
+	retireTransportGrace = time.Second
+)
+
+// Keep the old runner installed until its OS ownership is resolved. A runner's
+// pipe cleanup may never return, so it cannot own Fleet.mu or the respawn decision.
+func (f *Fleet) retireDeadLocked(r *agentRec) *seatRetirement {
+	if r.retiring != nil && (!r.retiring.failed || r.reapAttempts >= 3) {
+		return r.retiring
+	}
+	retire := &seatRetirement{done: make(chan struct{})}
+	r.retiring = retire
+	r.reapAttempts++
+	old := r.proc
+	evidence := fmt.Errorf("%s harness PID %d (start %d) is gone", r.a.Name, r.a.PID, r.pidStart)
 	if r.stopping && r.a.Desired == "running" {
-		r.recoveryEvidence = err.Error()
-		f.livenessAlertLocked(err.Error() + " during restart; releasing blocked stop")
+		r.recoveryEvidence = evidence.Error()
+		f.livenessAlertLocked(evidence.Error() + " during restart; releasing blocked stop")
 	}
-	if old, ok := r.proc.(interface{ Retire() }); ok {
-		old.Retire()
+	f.saveAgentLocked(r)
+	f.goTracked(func() {
+		defer close(retire.done)
+		transportTimeout, err := retireGeneration(old)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if r.retiring != retire || r.proc != old {
+			return
+		}
+		if err != nil {
+			// A replacement on the same conversation must never race a surviving wrapper.
+			r.a.State, r.a.Error = model.StateError, fmt.Sprintf("%s; %v", evidence, err)
+			retire.failed = true
+			if r.a.Desired == "running" {
+				r.stopping = false
+			}
+			f.livenessAlertLocked(r.a.Error)
+			f.saveAgentLocked(r)
+			return
+		}
+		if transportTimeout {
+			f.livenessAlertLocked(evidence.Error() + "; OS ownership cleared, old transport retirement timed out")
+		}
+		r.retiring = nil
+		f.handleExitLocked(r, old, 1, evidence)
+		f.goTracked(func() { f.afterExit(r); f.afterSwitchExit(r) })
+	})
+	return retire
+}
+
+// ReapDead closes the generation's native job or host before Retire releases its
+// pipes. An unresponsive transport is dispensable after the OS cleanup succeeded.
+func retireGeneration(old runner.Process) (bool, error) {
+	if owner, ok := old.(interface{ ReapDead() error }); ok {
+		result := make(chan error, 1)
+		go func() { result <- owner.ReapDead() }()
+		select {
+		case err := <-result:
+			if err != nil {
+				return false, fmt.Errorf("OS cleanup failed: %w", err)
+			}
+		case <-time.After(reapDeadline):
+			return false, fmt.Errorf("OS ownership unresolved after %s", reapDeadline)
+		}
 	}
-	f.handleExitLocked(r, r.proc, 1, err)
-	f.goTracked(func() { f.afterExit(r); f.afterSwitchExit(r) })
+	if transport, ok := old.(interface{ Retire() }); ok {
+		done := make(chan struct{})
+		go func() { defer close(done); transport.Retire() }()
+		select {
+		case <-done:
+		case <-time.After(retireTransportGrace):
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // With digests disabled, a recovery still sends its evidence to the head.

@@ -367,6 +367,13 @@ func (p *process) PIDStart() int64 {
 	}
 	return 0
 }
+func (p *process) ReapDead() error {
+	if h, ok := p.c.(*host.Conn); ok {
+		return h.ReapDead()
+	}
+	return nil
+}
+
 func (p *process) Retire() {
 	if h, ok := p.c.(*host.Conn); ok {
 		h.Retire()

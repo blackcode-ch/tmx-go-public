@@ -212,6 +212,13 @@ func (p *process) PIDStart() int64 {
 	}
 	return 0
 }
+func (p *process) ReapDead() error {
+	if h, ok := p.c.(hostPipes); ok {
+		return h.ReapDead()
+	}
+	return nil
+}
+
 func (p *process) Retire() {
 	switch c := p.c.(type) {
 	case hostPipes:

@@ -62,7 +62,7 @@ func TestCodexReapsPipeHoldingDescendantAfterLeaderDies(t *testing.T) {
 		t.Fatal(err)
 	}
 	wr.Close()
-	p := &process{cmd: cmd, stdin: input, reapGroup: cleanup, events: make(chan runner.Event, 16), stderr: &tailBuffer{max: stderrTail}, done: make(chan struct{})}
+	p := &process{parser: &parser{}, cmd: cmd, stdin: input, reapGroup: cleanup, events: make(chan runner.Event, 16), stderr: &tailBuffer{max: stderrTail}, done: make(chan struct{})}
 	go p.run(rd)
 	t.Cleanup(func() {
 		_ = cmd.Process.Kill()

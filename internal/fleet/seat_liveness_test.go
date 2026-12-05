@@ -22,6 +22,10 @@ import (
 )
 
 func TestSeatFrozenHelper(t *testing.T) {
+	if os.Getenv("TMX_SEAT_TEST_WRAPPER") == "1" {
+		time.Sleep(4 * time.Minute)
+		os.Exit(0)
+	}
 	if os.Getenv("TMX_SEAT_TEST_CHILD") == "1" {
 		fmt.Fprintln(os.Stdout, "harness-ready "+os.Getenv("TMX_SEAT_TEST_SESSION"))
 		input := bufio.NewScanner(os.Stdin)
@@ -50,12 +54,17 @@ func TestSeatFrozenHelper(t *testing.T) {
 
 type blockedHarness struct {
 	runner.Process
-	child   *exec.Cmd
-	hung    chan struct{}
-	entered chan struct{}
-	input   io.WriteCloser
-	output  *bufio.Reader
-	mailMu  sync.Mutex
+	child            *exec.Cmd
+	hung             chan struct{}
+	entered          chan struct{}
+	input            io.WriteCloser
+	output           *bufio.Reader
+	mailMu           sync.Mutex
+	wrapper          *exec.Cmd
+	reapEntered      chan struct{}
+	allowReap        chan struct{}
+	transportEntered chan struct{}
+	wrapperDone      chan struct{}
 }
 
 func (p *blockedHarness) SendMail(text string, ids []string) error {
@@ -77,6 +86,25 @@ func (p *blockedHarness) SendMail(text string, ids []string) error {
 	}
 	p.Process.(*fake.Process).Emit(runner.Event{Kind: runner.EvMailDelivery, MessageIDs: ids, Delivery: "submitted"})
 	return nil
+}
+
+func (p *blockedHarness) ReapDead() error {
+	if p.wrapper == nil {
+		return nil
+	}
+	close(p.reapEntered)
+	<-p.allowReap
+	if err := p.wrapper.Process.Kill(); err != nil {
+		return err
+	}
+	<-p.wrapperDone
+	return nil
+}
+func (p *blockedHarness) Retire() {
+	if p.wrapper != nil {
+		close(p.transportEntered)
+		<-p.hung
+	}
 }
 
 func (p *blockedHarness) PID() int { return p.child.Process.Pid }
@@ -140,6 +168,19 @@ func (r blockedRunner) Start(ctx context.Context, s runner.Spec) (runner.Process
 		b.entered = make(chan struct{})
 		b.hung = make(chan struct{})
 		r.t.Cleanup(func() { close(b.hung) })
+	}
+	if s.Name == "wedged-restart" && s.SessionID == "" {
+		b.wrapper = exec.Command(os.Args[0], "-test.run=^TestSeatFrozenHelper$")
+		b.wrapper.Env = append(os.Environ(), "TMX_SEAT_TEST_WRAPPER=1")
+		if err := b.wrapper.Start(); err != nil {
+			return nil, err
+		}
+		b.wrapperDone = make(chan struct{})
+		go func() { _ = b.wrapper.Wait(); close(b.wrapperDone) }()
+		b.reapEntered = make(chan struct{})
+		b.allowReap = make(chan struct{})
+		b.transportEntered = make(chan struct{})
+		r.t.Cleanup(func() { _ = b.wrapper.Process.Kill(); <-b.wrapperDone })
 	}
 	return b, nil
 }
@@ -213,6 +254,28 @@ func TestSeatWatchdogRealProcesses(t *testing.T) {
 				t.Fatal(err)
 			}
 			eventually(t, "dead seat no longer working", func() bool { return mustAgent(t, f, a.Name).State != model.StateWorking })
+		}
+		if kind == "restart" {
+			select {
+			case <-b.reapEntered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("OS cleanup was never entered")
+			}
+			if !sysinfo.Alive(b.wrapper.Process.Pid) || e.chat.Last(a.ID) != p {
+				t.Fatal("replacement admitted before OS cleanup")
+			}
+			assertFleetResponsive(t, f, head.ID)
+			close(b.allowReap)
+			select {
+			case <-b.transportEntered:
+			case <-time.After(3 * time.Second):
+				t.Fatal("transport retirement was never entered")
+			}
+			assertFleetResponsive(t, f, head.ID)
+			if sysinfo.Alive(b.wrapper.Process.Pid) {
+				t.Fatal("wrapper survived OS cleanup")
+			}
+			t.Logf("old wrapper PID %d reaped before replacement; fleet answered while ReapDead and Retire were separately blocked", b.wrapper.Process.Pid)
 		}
 		seats[kind] = a
 	}
@@ -358,5 +421,19 @@ func TestSeatMeasuresSilentToolIO(t *testing.T) {
 	}
 	if !r.recordUsage(seatUsage(rows, pid)) {
 		t.Fatal("silent disk activity did not count as progress")
+	}
+}
+
+func assertFleetResponsive(t *testing.T, f *Fleet, id string) {
+	t.Helper()
+	response := make(chan error, 1)
+	go func() { _, err := f.Agent(id); response <- err }()
+	select {
+	case err := <-response:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("unrelated seat status blocked behind runner cleanup")
 	}
 }

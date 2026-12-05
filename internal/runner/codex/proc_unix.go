@@ -3,6 +3,8 @@
 package codex
 
 import (
+	"errors"
+	"github.com/blackcode-ch/tmx-go/internal/sysinfo"
 	"os/exec"
 	"syscall"
 )
@@ -23,6 +25,17 @@ func kill(cmd *exec.Cmd)      { signalGroup(cmd, syscall.SIGKILL) }
 
 // reapGroup kills what is left of the group after the leader exited. The group id stays
 // reserved while any member lives, so this cannot hit an unrelated process.
-func ownGroup(cmd *exec.Cmd) (func(), error) {
-	return func() { signalGroup(cmd, syscall.SIGKILL) }, nil
+func ownGroup(cmd *exec.Cmd) (func() error, error) {
+	pid := cmd.Process.Pid
+	start := sysinfo.ProcessStart(pid)
+	return func() error {
+		if cur := sysinfo.ProcessStart(pid); cur > 0 && start > 0 && cur != start {
+			return nil
+		}
+		err := syscall.Kill(-pid, syscall.SIGKILL)
+		if errors.Is(err, syscall.ESRCH) {
+			return nil
+		}
+		return err
+	}, nil
 }

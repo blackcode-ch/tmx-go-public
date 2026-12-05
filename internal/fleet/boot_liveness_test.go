@@ -7,9 +7,11 @@ import (
 	"github.com/blackcode-ch/tmx-go/internal/config"
 	"github.com/blackcode-ch/tmx-go/internal/store"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -78,12 +80,50 @@ func TestBootResumesLeadConversationsBeforeWorkers(t *testing.T) {
 				}
 			}
 			resumed := e.fleet()
+			var bootLog bytes.Buffer
+			resumed.log = slog.New(slog.NewJSONHandler(&bootLog, nil))
 			cap := &fakeRes{max: 4}
 			resumed.opts.Resources = cap
 			var starts []time.Time
 			e.chat.OnStart = func(*fake.Process) { starts = append(starts, time.Now()) }
 			if err := resumed.Start(); err != nil {
 				t.Fatal(err)
+			}
+			for _, name := range []string{"forge-ops-lead", "release-b-lead", "voice-chat-lead", "early-worker", "intentionally-stopped"} {
+				wantDecision, wantOutcome := "selected", "started"
+				if name == "early-worker" {
+					wantOutcome = "queued"
+				}
+				if name == "intentionally-stopped" {
+					wantDecision, wantOutcome = "skipped", ""
+				}
+				decisions, outcomes := 0, 0
+				for _, line := range strings.Split(strings.TrimSpace(bootLog.String()), "\n") {
+					var row map[string]any
+					if err := json.Unmarshal([]byte(line), &row); err != nil {
+						t.Fatal(err)
+					}
+					if row["agent"] != name {
+						continue
+					}
+					switch row["msg"] {
+					case "boot seat selection":
+						if row["decision"] != wantDecision || row["desired"] == nil || row["state"] == nil || row["reason"] == "" {
+							t.Fatal(row)
+						}
+						decisions++
+						t.Log(line)
+					case "boot seat outcome":
+						if row["outcome"] != wantOutcome || row["reason"] == "" {
+							t.Fatal(row)
+						}
+						outcomes++
+						t.Log(line)
+					}
+				}
+				if decisions != 1 || (wantOutcome != "" && outcomes != 1) || (wantOutcome == "" && outcomes != 0) {
+					t.Fatalf("%s logged decisions=%d outcomes=%d", name, decisions, outcomes)
+				}
 			}
 			for id, s := range sessions {
 				if got := e.chat.Last(id).Spec.SessionID; got != s {
@@ -152,6 +192,13 @@ func TestSeatBootHelper(t *testing.T) {
 		}
 	}
 
+	stopped, err := first.LaunchAgent(OwnerCaller, LaunchRequest{Name: "intentionally-stopped", ProjectID: worker.ProjectID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = first.StopAgent(OwnerCaller, stopped.ID); err != nil {
+		t.Fatal(err)
+	}
 	if shutdown == "orderly" {
 		if err := first.Close(context.Background()); err != nil {
 			t.Fatal(err)

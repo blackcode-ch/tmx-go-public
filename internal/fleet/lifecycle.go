@@ -83,8 +83,10 @@ func (f *Fleet) RestartAgentWith(c Caller, idOrName string, o RestartOptions) (m
 		return model.Agent{}, err
 	}
 	keep := f.holdsCapacity(id) // a running agent keeps its place
+	var previous runner.Process
 	f.mu.Lock()
 	if r := f.agents[id]; r != nil {
+		previous = r.proc
 		err = f.launchAdmissionLocked(r.a)
 	} else {
 		err = errf(KindNotFound, "no agent %q", id)
@@ -98,7 +100,7 @@ func (f *Fleet) RestartAgentWith(c Caller, idOrName string, o RestartOptions) (m
 	f.stopProcessChecked(f.ctx, id, true, true, nil)
 	f.mu.Lock()
 	r := f.agents[id]
-	if r != nil && r.stopping && r.proc != nil {
+	if r != nil && r.proc != nil && (r.proc == previous || r.stopping || r.retiring != nil) {
 		pid := r.a.PID
 		f.mu.Unlock()
 		return model.Agent{}, errf(KindConflict, "restart could not stop the previous harness PID %d", pid)
@@ -465,9 +467,18 @@ func (f *Fleet) stopProcessChecked(ctx context.Context, id string, keepDesired, 
 		return
 	}
 	r.stopping = true
+	if r.retiring != nil {
+		select {
+		case <-r.retiring.done:
+			r.reapAttempts = 0
+			r.retiring = nil
+		default:
+		}
+	}
 	if r.deadPID() {
-		f.retireDeadLocked(r)
+		retire := f.retireDeadLocked(r)
 		f.mu.Unlock()
+		retire.wait(ctx)
 		return
 	}
 	f.saveAgentLocked(r)
@@ -502,6 +513,12 @@ func (f *Fleet) stopAndObserve(ctx context.Context, r *agentRec, proc runner.Pro
 	for {
 		select {
 		case <-done:
+			f.mu.Lock()
+			retire := r.retiring
+			f.mu.Unlock()
+			if retire != nil {
+				retire.wait(ctx)
+			}
 			return
 		case err := <-stopped:
 			if err != nil {
@@ -515,8 +532,9 @@ func (f *Fleet) stopAndObserve(ctx context.Context, r *agentRec, proc runner.Pro
 				return
 			}
 			if r.deadPID() {
-				f.retireDeadLocked(r)
+				retire := f.retireDeadLocked(r)
 				f.mu.Unlock()
+				retire.wait(ctx)
 				return
 			}
 			f.mu.Unlock()

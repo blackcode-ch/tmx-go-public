@@ -328,7 +328,19 @@ func (c *Conn) PIDStart() int64 { return c.in.ChildStart }
 func (c *Conn) Retire() {
 	_ = c.out.Close()
 	_ = c.conn.Close()
-	_ = killHost(c.in)
+}
+func (c *Conn) ReapDead() error {
+	if alive(c.in) == hostGone {
+		return nil
+	}
+	err := killHost(c.in)
+	if waitHostGone(c.in, 2*time.Second, 50*time.Millisecond, time.Now, time.Sleep) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("session host PID %d (start %d) still present", c.in.PID, c.in.Start)
 }
 
 // HostPID and HostStart identify the host process (sysinfo.RegisterHosted).

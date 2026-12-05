@@ -201,6 +201,8 @@ type agentRec struct {
 	stallHandled     bool
 	stallRestarted   bool
 	recoveryEvidence string
+	retiring         *seatRetirement
+	reapAttempts     int
 	procStarted      int64
 	waiting          int // pending permission approvals
 	terms            map[*TerminalSub]struct{}

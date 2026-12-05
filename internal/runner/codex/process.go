@@ -190,7 +190,8 @@ func threadParams(spec runner.Spec) map[string]any {
 }
 
 type process struct {
-	reapGroup   func()
+	reapGroup   func() error
+	releaseErr  error
 	stdout      io.ReadCloser
 	releaseOnce sync.Once
 	guardLease  *codexguard.Lease
@@ -418,22 +419,24 @@ func (p *process) run(stdout io.ReadCloser) {
 }
 
 // Retire closes only resources of this generation after the fleet verifies exit.
+func (p *process) ReapDead() error { return p.releaseGroup() }
+
 func (p *process) Retire() {
-	p.releaseGroup()
 	if p.stdout != nil {
 		_ = p.stdout.Close()
 	}
 	p.closeInput()
 }
-func (p *process) releaseGroup() {
+func (p *process) releaseGroup() error {
 	p.releaseOnce.Do(func() {
 		if p.reapGroup != nil {
-			p.reapGroup()
+			p.releaseErr = p.reapGroup()
 		}
 		if p.guardLease != nil {
 			p.guardLease.Close()
 		}
 	})
+	return p.releaseErr
 }
 
 // tailBuffer keeps the last max bytes written to it.

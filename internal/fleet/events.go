@@ -208,7 +208,9 @@ func (f *Fleet) handleEvent(r *agentRec, proc runner.Process, ev runner.Event) (
 func (f *Fleet) handleExit(r *agentRec, proc runner.Process, code int, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.handleExitLocked(r, proc, code, err)
+	if r.retiring == nil {
+		f.handleExitLocked(r, proc, code, err)
+	}
 }
 
 func (f *Fleet) handleExitLocked(r *agentRec, proc runner.Process, code int, err error) {
