@@ -8,6 +8,28 @@ import (
 	"time"
 )
 
+func TestClaudeReceiptRequiresNewNativeUserItem(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	user := `{"type":"user","message":{"role":"user","content":"exact message"}}` + "\n"
+	queue := `{"type":"queue-operation","operation":"enqueue","content":"exact message"}` + "\n"
+	if err := os.WriteFile(path, []byte(user), 0600); err != nil {
+		t.Fatal(err)
+	}
+	receipt := newClaudeInputReceipt(&transcript{path: path}, "exact message")
+	if err := os.WriteFile(path, []byte(user+queue), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if receipt.seen() {
+		t.Fatal("old input or queue record confirmed delivery")
+	}
+	if err := os.WriteFile(path, []byte(user+queue+user), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if !receipt.seen() {
+		t.Fatal("new exact user item did not confirm delivery")
+	}
+}
+
 func TestFreshCodexReceiptWaitsForDiscoveredNativeItem(t *testing.T) {
 	home := t.TempDir()
 	dir := filepath.Join(home, "sessions", "2026", "12", "05")

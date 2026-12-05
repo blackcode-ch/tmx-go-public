@@ -11,12 +11,13 @@ import (
 	"github.com/blackcode-ch/tmx-go/internal/harness"
 )
 
-type codexInputReceipt struct {
+type nativeInputReceipt struct {
 	path      string
 	offset    int64
 	expected  string
 	notBefore time.Time
 	discover  func() string
+	match     func([]byte) bool
 }
 
 func (w *watcher) codexHome() string {
@@ -31,8 +32,8 @@ func (w *watcher) codexHome() string {
 	return root
 }
 
-func newCodexInputReceipt(home, session, text string) *codexInputReceipt {
-	r := &codexInputReceipt{expected: normText(text)}
+func newCodexInputReceipt(home, session, text string) *nativeInputReceipt {
+	r := &nativeInputReceipt{expected: normText(text)}
 	path := harness.CodexRolloutPath(home, session)
 	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
 		r.path, r.offset = path, info.Size()
@@ -40,7 +41,7 @@ func newCodexInputReceipt(home, session, text string) *codexInputReceipt {
 	return r
 }
 
-func (r *codexInputReceipt) wait(done <-chan struct{}) bool {
+func (r *nativeInputReceipt) wait(done <-chan struct{}) bool {
 	if (r.path == "" && r.discover == nil) || r.expected == "" {
 		return false
 	}
@@ -69,7 +70,7 @@ func (r *codexInputReceipt) wait(done <-chan struct{}) bool {
 
 // Match a complete user item added after this paste. A different or merged
 // input and a pre-existing identical item cannot confirm delivery.
-func (r *codexInputReceipt) seen() bool {
+func (r *nativeInputReceipt) seen() bool {
 	if r.path == "" {
 		if r.discover == nil {
 			return false
@@ -90,6 +91,12 @@ func (r *codexInputReceipt) seen() bool {
 	lines := bufio.NewScanner(io.LimitReader(file, maxTranscriptRead))
 	lines.Buffer(make([]byte, 4096), maxTranscriptRead)
 	for lines.Scan() {
+		if r.match != nil {
+			if r.match(lines.Bytes()) {
+				return true
+			}
+			continue
+		}
 		var record struct {
 			Type      string
 			Timestamp time.Time

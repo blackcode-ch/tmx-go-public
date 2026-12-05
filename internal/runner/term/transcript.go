@@ -2,6 +2,7 @@ package term
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -52,6 +53,38 @@ func newTranscript(spec runner.Spec) *transcript {
 		t.off = st.Size()
 	}
 	return t
+}
+
+// newClaudeInputReceipt follows only the transcript of the launched session.
+// A queue operation, a tool result, or an earlier identical prompt is not a receipt.
+func newClaudeInputReceipt(t *transcript, text string) *nativeInputReceipt {
+	r := &nativeInputReceipt{expected: normText(text)}
+	if t == nil {
+		return r
+	}
+	if st, err := os.Stat(t.path); err == nil && st.Mode().IsRegular() {
+		r.path, r.offset = t.path, st.Size()
+	} else if os.IsNotExist(err) {
+		r.discover = func() string { return t.path }
+		r.notBefore = time.Now().Truncate(time.Millisecond)
+	}
+	r.match = func(line []byte) bool {
+		if !r.notBefore.IsZero() {
+			var entry struct {
+				Timestamp time.Time
+			}
+			if json.Unmarshal(line, &entry) != nil || entry.Timestamp.Before(r.notBefore) {
+				return false
+			}
+		}
+		_, prompt := claude.TranscriptLine(line)
+		prompt = normText(prompt)
+		if pasted := outerPaste.FindStringSubmatch(prompt); pasted != nil {
+			prompt = normText(pasted[1])
+		}
+		return prompt == r.expected
+	}
+	return r
 }
 
 // note remembers a text tmx typed, so the transcript's copy of it is not shown again as typed

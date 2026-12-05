@@ -645,7 +645,10 @@ func (w *watcher) typeMail(input mailInput) {
 		w.inputMu.Unlock()
 		return
 	}
-	var receipt *codexInputReceipt
+	var receipt *nativeInputReceipt
+	if w.info.Name == model.HarnessClaude && len(input.ids) > 0 {
+		receipt = newClaudeInputReceipt(w.tr, runner.PlainText(text))
+	}
 	if w.info.Name == model.HarnessCodex && len(input.ids) > 0 {
 		w.p.mu.Lock()
 		sessionID := w.sessionID

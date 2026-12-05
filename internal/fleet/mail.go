@@ -463,9 +463,10 @@ func (f *Fleet) tryDeliver(id string) {
 		f.deliverOwner(msgs[0])
 		return
 	}
-	// Ordinary Codex terminal mail waits for a turn boundary, including
-	// after a viewer resize. Urgent non-owner mail has its own path below.
-	waitForIdle := !terminal || r.a.Harness == model.HarnessCodex && !priorityMail(msgs[0])
+	// Claude's terminal composer does not acknowledge input during generation.
+	// Keep both priorities queued until its next observed Idle.
+	waitForIdle := !terminal || r.a.Harness == model.HarnessClaude ||
+		r.a.Harness == model.HarnessCodex && !priorityMail(msgs[0])
 	if waitForIdle && r.a.State != model.StateIdle {
 		f.mu.Unlock()
 		return

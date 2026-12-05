@@ -68,6 +68,36 @@ func TestOrdinaryCodexTerminalMailWaitsForIdle(t *testing.T) {
 	})
 }
 
+func TestClaudeTerminalMailWaitsForIdleInPriorityOrder(t *testing.T) {
+	e := newUnguardedEnv(t)
+	f := e.started()
+	a, err := f.LaunchAgent(OwnerCaller, LaunchRequest{ProjectID: workerProject(t, f), Name: "claude-recipient", Harness: model.HarnessClaude, Mode: model.ModeTerminal})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := e.term.Last(a.ID)
+	p.State(model.StateWorking)
+	waitState(t, f, a.ID, model.StateWorking)
+	sender := mustAgent(t, f, "head")
+	for _, req := range []SendRequest{
+		{To: a.ID, Body: "ordinary marker"},
+		{To: a.ID, Body: "urgent marker", Urgent: true},
+	} {
+		m, err := f.SendMessage(AgentCaller(sender.ID), req)
+		if err != nil || m.State != model.MsgQueued || len(p.Sent()) != 0 {
+			t.Fatalf("mail entered during the previous turn: %+v %v", m, err)
+		}
+	}
+	p.State(model.StateIdle)
+	eventually(t, "urgent mail released first", func() bool {
+		return len(p.Sent()) == 1 && strings.Contains(lastSent(p), "urgent marker")
+	})
+	p.State(model.StateIdle)
+	eventually(t, "ordinary mail released at the next boundary", func() bool {
+		return len(p.Sent()) == 2 && strings.Contains(lastSent(p), "ordinary marker")
+	})
+}
+
 func TestOwnerMessagesPreemptWorkingHead(t *testing.T) {
 	e := newUnguardedEnv(t)
 	f := e.started()
