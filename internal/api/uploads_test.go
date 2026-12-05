@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -81,8 +82,21 @@ func TestUploads(t *testing.T) {
 
 	// Claude agents may read their uploads folder without asking.
 	updir := filepath.Join(d.Home, "uploads", lead.ID)
-	if p := d.Proc(t, "alpha-lead"); !slices.Contains(p.Spec.AddDirs, updir) {
-		t.Fatalf("AddDirs %v, want %s", p.Spec.AddDirs, updir)
+	spec := d.Proc(t, "alpha-lead").Spec
+	raw, err := os.ReadFile(spec.SettingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings struct {
+		Permissions struct {
+			AdditionalDirectories []string `json:"additionalDirectories"`
+		} `json:"permissions"`
+	}
+	if err := json.Unmarshal(raw, &settings); err != nil {
+		t.Fatal(err)
+	}
+	if dirs := settings.Permissions.AdditionalDirectories; len(spec.AddDirs) != 0 || !slices.Equal(dirs, []string{updir}) {
+		t.Fatalf("managed additionalDirectories %v and add-dir flags %v, want only %s in settings", dirs, spec.AddDirs, updir)
 	}
 
 	png := []byte("\x89PNG\r\n\x1a\n" + strings.Repeat("x", 100))

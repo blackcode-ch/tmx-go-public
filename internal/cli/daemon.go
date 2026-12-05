@@ -397,6 +397,7 @@ func cmdDaemon(e *env, args []string) (err error) {
 	f.SetWhatsApp(wa)
 	ups := uploads.New(paths)
 	ups.Prune(func(id string) bool { _, err := f.Agent(id); return err == nil }) // agents removed while down
+	go ups.RunSessionCleanup(ctx)
 	// The AI accounts the harnesses are signed in to, and their plans' usage (DESIGN.md "AI
 	// accounts and usage"). The harnesses run in a folder of their own, never a project.
 	accts = accounts.New(accounts.Options{Dir: filepath.Join(paths.Home, "accounts"), Publish: f.Publish, Logger: log,

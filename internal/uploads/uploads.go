@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -51,7 +52,10 @@ type File struct {
 func (f File) Image() bool { return strings.HasPrefix(f.Type, "image/") }
 
 // Store is the uploads folder of one state directory.
-type Store struct{ root string }
+type Store struct {
+	root      string
+	sessionMu sync.Mutex
+}
 
 func New(p config.Paths) *Store { return &Store{root: p.UploadsDir()} }
 
@@ -69,23 +73,27 @@ func (s *Store) OpenAgentRoot(agentID string) (*os.Root, error) {
 		return nil, err
 	}
 	defer root.Close()
-	info, err := root.Lstat(agentID)
+	return openRealDir(root, agentID)
+}
+
+func openRealDir(root *os.Root, name string) (*os.Root, error) {
+	info, err := root.Lstat(name)
 	if err != nil {
 		return nil, err
 	}
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return nil, os.ErrPermission
 	}
-	agent, err := root.OpenRoot(agentID)
+	dir, err := root.OpenRoot(name)
 	if err != nil {
 		return nil, err
 	}
-	opened, err := agent.Stat(".")
+	opened, err := dir.Stat(".")
 	if err != nil || !os.SameFile(info, opened) {
-		agent.Close()
+		dir.Close()
 		return nil, os.ErrPermission
 	}
-	return agent, nil
+	return dir, nil
 }
 
 // Save stores data for agentID under a cleaned version of name. The type is taken from the

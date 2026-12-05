@@ -52,6 +52,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/agents/{id}/uploads", s.ownerOnly(s.upload)) // uploads.go
 	mux.HandleFunc("POST /api/agents/{id}/mail", s.send)
 	mux.HandleFunc("POST /api/agents/{id}/mail-uploads", s.upload)
+	s.uploadSessionRoutes(mux)
 	mux.HandleFunc("GET /api/uploads/{id}", s.ownerOnly(s.getUpload))
 	mux.HandleFunc("GET /api/agents/{id}/timeline", s.timeline)
 	mux.HandleFunc("GET /api/agents/{id}/terminal", s.terminal)

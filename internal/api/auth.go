@@ -120,7 +120,7 @@ func (s *Server) guard(next http.Handler) http.Handler {
 			h := w.Header()
 			h.Set("Access-Control-Allow-Origin", origin)
 			h.Add("Vary", "Origin")
-			h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key, "+ConfirmHeader+", "+UISessionHeader+", "+GraceHeader)
+			h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key, "+uploadOffsetHeader+", "+ConfirmHeader+", "+UISessionHeader+", "+GraceHeader)
 			h.Set("Access-Control-Expose-Headers", "Idempotency-Key, X-Transcription-Receipt, Idempotency-Replayed")
 			h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 			h.Set("Access-Control-Max-Age", "600")
