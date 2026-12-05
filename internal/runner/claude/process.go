@@ -76,6 +76,9 @@ func (r chatRunner) Start(ctx context.Context, spec runner.Spec) (runner.Process
 			ticket.Release()
 		}
 	}()
+	if err := SeedProjectTrust(cmd.Env, spec.ClaudeTrustRoot, spec.Cwd); err != nil {
+		return nil, fmt.Errorf("prepare Claude project trust: %w", err)
+	}
 	var c pipes
 	if spec.HostDir != "" && spec.HostExe != "" {
 		// A session host runs claude: the agent outlives this daemon (runner/host).

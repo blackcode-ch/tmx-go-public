@@ -152,6 +152,11 @@ func (r termRunner) Start(ctx context.Context, spec runner.Spec) (runner.Process
 			ticket.Release()
 		}
 	}()
+	if ticket != nil {
+		if err := claude.SeedProjectTrust(envFor(spec, l), spec.ClaudeTrustRoot, spec.Cwd); err != nil {
+			return nil, fmt.Errorf("prepare Claude project trust: %w", err)
+		}
+	}
 	cols, rows := spec.Cols, spec.Rows
 	if cols <= 0 || rows <= 0 {
 		cols, rows = defaultCols, defaultRows

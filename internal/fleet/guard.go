@@ -662,6 +662,9 @@ func (f *Fleet) guardSpecLocked(r *agentRec, spec *runner.Spec) error {
 	if a.Harness != model.HarnessClaude {
 		return nil // no adapter for this harness: it starts, with the warning above
 	}
+	if warn == nil {
+		spec.ClaudeTrustRoot = f.opts.Workspace
+	}
 	// The hook is installed also when hooks are disabled now: it works again as soon as the
 	// owner removes that setting and the agent restarts.
 	cfg := map[string]any{"hooks": map[string]any{"PreToolUse": []any{map[string]any{

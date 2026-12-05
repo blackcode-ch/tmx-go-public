@@ -90,7 +90,8 @@ type Spec struct {
 	// ProjectSource would start claude with the "project" setting source. The fleet never sets
 	// it (fleet/project_memory.go says why); it stays only so that the argument builder and its
 	// test keep stating that no other source can ever be named.
-	ProjectSource bool
+	ProjectSource   bool
+	ClaudeTrustRoot string // daemon-managed workspace root for exact-project trust
 	// AddDirs are extra folders the agent may read and edit (claude --add-dir), e.g. its uploads.
 	AddDirs    []string
 	ExtraArgs  []string
