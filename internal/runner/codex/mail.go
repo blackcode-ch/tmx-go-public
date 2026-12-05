@@ -47,7 +47,7 @@ func (p *process) expireMail(mail *mailTurn) {
 	mail.unconfirmed = true
 	var o out
 	o.emit(runner.Event{Kind: runner.EvMailDelivery, MessageIDs: mail.ids, Delivery: "unconfirmed"})
-	p.parser.releaseMailCompletion(&o, mail)
+	p.parser.releaseMailCompletion(&o, mail, p.parser.turnID)
 	p.emitAll(o.events)
 }
 
@@ -61,19 +61,18 @@ func (p *parser) mailResponse(o *out, id string, m wireMsg) {
 	}
 	if m.Error != nil || json.Unmarshal(m.Result, &r) != nil || r.Turn.ID == "" {
 		p.finishMail(o, "unconfirmed")
-		p.releaseMailCompletion(o, mail)
 		return
 	}
 	mail.turnID = r.Turn.ID
 	mail.observeItems(r.Turn)
 	p.resolveMail(o)
-	p.releaseMailCompletion(o, mail)
+	p.releaseMailCompletion(o, mail, mail.turnID)
 }
 
-func (p *parser) releaseMailCompletion(o *out, mail *mailTurn) {
-	if mail.completed != nil {
-		p.turnCompleted(o, *mail.completed)
-		mail.completed = nil
+func (p *parser) releaseMailCompletion(o *out, mail *mailTurn, turnID string) {
+	if completion, ok := mail.completed[turnID]; ok {
+		delete(mail.completed, turnID)
+		p.turnCompleted(o, completion)
 	}
 }
 

@@ -111,3 +111,35 @@ func TestChatMailBindsEarlyUserItemToRequestTurn(t *testing.T) {
 	}
 	assertNoReceipt(item("thread", "new-turn", "exact text"))
 }
+
+func TestChatMailIgnoresCompletionFromPreviousTurn(t *testing.T) {
+	p := parser{
+		log: slog.Default(), nextID: func() string { return "request" }, threadID: "thread", ready: true,
+		mail: &mailTurn{ids: []string{"mail"}, seen: make(map[string]bool), finished: make(map[string]bool)},
+	}
+	var sent out
+	p.send(&sent, "exact text")
+	complete := func(turn string) out {
+		return p.line(mustLine(map[string]any{"method": "turn/completed", "params": map[string]any{
+			"threadId": "thread", "turn": map[string]any{"id": turn, "status": "failed", "error": map[string]any{"message": turn + " failed"}},
+		}}))
+	}
+	if got := complete("previous"); len(got.events) != 0 {
+		t.Fatalf("previous completion escaped before response: %+v", got.events)
+	}
+	o := p.line(response(json.RawMessage(`"turn-request"`), map[string]any{"turn": map[string]any{
+		"id": "new", "items": []any{map[string]any{"id": "item", "type": "userMessage", "content": textInput("exact text")}},
+	}}))
+	if len(o.events) != 1 || o.events[0].Delivery != "submitted" || !p.busy || p.turnID != "new" {
+		t.Fatalf("response released unrelated completion or changed the active turn: %+v", o.events)
+	}
+	if got := complete("previous"); len(got.events) != 0 || !p.busy {
+		t.Fatalf("stale completion escaped after response: %+v", got.events)
+	}
+	for _, ev := range complete("new").events {
+		if ev.Entry != nil && ev.Entry.Kind == model.EntryResult && ev.Entry.Text == "new failed" {
+			return
+		}
+	}
+	t.Fatal("active turn completion was not emitted")
+}

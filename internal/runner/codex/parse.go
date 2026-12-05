@@ -76,7 +76,7 @@ type mailTurn struct {
 	seen, finished    map[string]bool
 	timer             *time.Timer
 	unconfirmed       bool
-	completed         *wireTurn
+	completed         map[string]wireTurn
 }
 
 // out collects what one line produced.
@@ -279,13 +279,22 @@ func (p *parser) notification(o *out, m wireMsg) {
 	case "turn/completed":
 		var n wireTurnNote
 		_ = json.Unmarshal(m.Params, &n)
+		if n.ThreadID != "" && n.ThreadID != p.threadID || p.turnID != "" && n.Turn.ID != "" && n.Turn.ID != p.turnID {
+			return
+		}
 		if p.mail != nil && p.mail.requestID != "" && n.ThreadID == p.threadID && n.Turn.ID != "" {
+			if p.mail.turnID != "" && n.Turn.ID != p.mail.turnID {
+				return
+			}
 			p.mail.observeItems(n.Turn)
 			p.mail.finished[n.Turn.ID] = true
-			if p.mail.turnID == "" && !p.mail.unconfirmed {
+			if p.mail.turnID == "" && (!p.mail.unconfirmed || p.turnID == "") {
 				// Fleet must see the submission before this turn's result or
 				// Idle. The app-server can send both before its RPC response.
-				p.mail.completed = &n.Turn
+				if p.mail.completed == nil {
+					p.mail.completed = make(map[string]wireTurn)
+				}
+				p.mail.completed[n.Turn.ID] = n.Turn
 				return
 			}
 			p.resolveMail(o)
