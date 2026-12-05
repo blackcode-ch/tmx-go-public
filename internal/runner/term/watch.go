@@ -730,15 +730,11 @@ func (w *watcher) typeMail(input mailInput) {
 				chip := w.pendingCodexPaste()
 				w.mailStage(input, "enter_write")
 				if err = w.p.write([]byte("\r")); err == nil {
-					stage = "submitted"
 					if chip != "" {
-						stage = w.confirmCodexPaste(chip, empty)
+						w.confirmCodexPaste(chip, empty)
 					}
-					if receipt != nil {
-						stage = "unconfirmed"
-						if receipt.wait(w.p.done) {
-							stage = "submitted"
-						}
+					if receipt != nil && receipt.wait(w.p.done) {
+						stage = "submitted"
 					}
 				}
 			}

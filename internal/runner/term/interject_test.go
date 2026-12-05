@@ -1,6 +1,7 @@
 package term
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -12,16 +13,18 @@ import (
 func TestNoEnterIntoAMenuThatCameUpAfterTyping(t *testing.T) {
 	const working = "Working (esc to interrupt)\r\n────────\r\n❯\r\n────────\r\n? for shortcuts"
 	for _, tc := range []struct {
-		name   string
-		menu   bool
-		enter  bool
-		report string
+		name    string
+		harness model.Harness
+		menu    bool
+		enter   bool
 	}{
-		{"still working", false, true, "unconfirmed"},
-		{"a menu came up", true, false, "unconfirmed"},
+		{"still working", model.HarnessClaude, false, true},
+		{"a menu came up", model.HarnessClaude, true, false},
+		{"harness without a native receipt reader", model.HarnessGemini, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p, bp := newGuardedTestProcess(t)
+			p.w.info.Name = tc.harness
 			p.done = make(chan struct{})
 			close(bp.release)
 			go func() { // the fixture announces every write; nobody else listens here
@@ -38,13 +41,20 @@ func TestNoEnterIntoAMenuThatCameUpAfterTyping(t *testing.T) {
 			if err := p.Interject("the owner's words", []string{"m1"}); err != nil {
 				t.Fatal(err)
 			}
-			select {
-			case b := <-bp.writes:
-				if string(b) != "the owner's words" {
-					t.Fatalf("typed %q", b)
+			pasteDeadline := time.After(2 * time.Second)
+		paste:
+			for {
+				select {
+				case b := <-bp.writes:
+					if strings.TrimSpace(string(b)) == "the owner's words" {
+						break paste
+					}
+					if strings.ReplaceAll(string(b), "\x1b[F", "") != "" {
+						t.Fatalf("typed %q", b)
+					}
+				case <-pasteDeadline:
+					t.Fatal("the owner's words were not typed into the working screen")
 				}
-			case <-time.After(2 * time.Second):
-				t.Fatal("the owner's words were not typed into the working screen")
 			}
 			if tc.menu {
 				p.w.scr.Write([]byte("\x1b[2J\x1b[H" + menuScreen))
@@ -64,8 +74,8 @@ func TestNoEnterIntoAMenuThatCameUpAfterTyping(t *testing.T) {
 					t.Fatal("no delivery report")
 				}
 			}
-			if report != tc.report {
-				t.Fatalf("delivery %q, want %q", report, tc.report)
+			if report != "unconfirmed" {
+				t.Fatalf("delivery %q, want unconfirmed", report)
 			}
 			select {
 			case b := <-bp.writes:
