@@ -106,7 +106,15 @@ func cleanOverlay(row Overlay) (Overlay, error) {
 // Effective gives the seed in its existing order, with matching rows
 // replaced and new rows appended in stable ID order.
 func (c *Catalog) Effective() []Resource {
-	list := Seed()
+	return c.EffectiveWithBase(Seed())
+}
+
+// EffectiveWithBase applies durable edits over an explicitly selected baseline.
+func (c *Catalog) EffectiveWithBase(base []Resource) []Resource {
+	list := make([]Resource, len(base))
+	for i, r := range base {
+		list[i] = cloneDeclared(r)
+	}
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	seen := make(map[string]bool, len(list))
@@ -138,6 +146,11 @@ func sortedOverlay(rows map[string]Overlay) []Overlay {
 // declaration requires a coordinated fleet allocation. Validation errors wrap
 // ErrInvalidPatch.
 func (c *Catalog) Patch(id string, patch json.RawMessage) (Resource, error) {
+	return c.PatchWithBase(id, patch, Seed())
+}
+
+// PatchWithBase resolves ID and number against the same baseline used for reads.
+func (c *Catalog) PatchWithBase(id string, patch json.RawMessage, seed []Resource) (Resource, error) {
 	var changes map[string]json.RawMessage
 	if err := json.Unmarshal(patch, &changes); err != nil || len(changes) == 0 {
 		return Resource{}, fmt.Errorf("%w: expected a nonempty object", ErrInvalidPatch)
@@ -152,7 +165,6 @@ func (c *Catalog) Patch(id string, patch json.RawMessage) (Resource, error) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	seed := Seed()
 	base, declared := Find(seed, id)
 	if declared {
 		id = base.ID
