@@ -108,7 +108,7 @@ func TestMenuThatIgnoresEscapeRetainsMailWithoutSelecting(t *testing.T) {
 	finishOwnerSubmission(t, p)
 }
 
-func TestResumedMenuMailRevokesUnpastedReceiptBeforeSubmission(t *testing.T) {
+func TestResumedMenuMailRevokesUnpastedReceiptWithoutNativeProof(t *testing.T) {
 	p, bp := settleTestProcess(t)
 	close(bp.release)
 	drainOwnerWritesStarted(p, bp)
@@ -126,7 +126,7 @@ func TestResumedMenuMailRevokesUnpastedReceiptBeforeSubmission(t *testing.T) {
 				receipts = append(receipts, ev.Delivery)
 			}
 		default:
-			if len(receipts) != 2 || receipts[0] != "dispatching" || receipts[1] != "submitted" {
+			if len(receipts) != 2 || receipts[0] != "dispatching" || receipts[1] != "unconfirmed" {
 				t.Fatal(receipts)
 			}
 			return
