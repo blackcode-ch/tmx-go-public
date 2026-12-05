@@ -106,7 +106,7 @@ var registry = []Info{
 		Patterns: &screen.Patterns{
 			NumberedOptionFooter: true,
 			Locked:               screen.Rx(`conversation is open in another app`),
-			Trust:                screen.Rx(`Trust this folder\?`),
+			Trust:                screen.Rx(`Trust this folder\?|Folder access`),
 			Approval:             screen.Rx(`Would you like to (run the following command|make the following edits|grant these permissions)`),
 			Question:             screen.Rx(`enter to submit answer|Select an option`),
 			Working:              screen.Rx(`Working.*to interrupt|esc to interrupt|\btab to queue message\b`),

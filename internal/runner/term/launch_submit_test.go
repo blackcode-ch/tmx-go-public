@@ -6,7 +6,28 @@ import (
 
 	"github.com/blackcode-ch/tmx-go/internal/harness"
 	"github.com/blackcode-ch/tmx-go/internal/model"
+	"github.com/blackcode-ch/tmx-go/internal/runner/term/screen"
 )
+
+func TestManagedCodexStartupOnlyOpensRestricted(t *testing.T) {
+	p, _ := settleTestProcess(t)
+	p.w.info, _ = harness.Get(model.HarnessCodex)
+	p.w.spec.AgentMachine = true
+	p.w.spec.CodexGuardHome = "managed"
+	p.w.ready = false
+	p.w.scr.Write([]byte("\x1b[2J\x1b[HFolder access\r\n› 1. Open restricted\r\n  2. Trust and continue"))
+	d := p.w.classify()
+	if d.State != screen.Trust {
+		t.Fatalf("expected a trust menu, got %+v", d)
+	}
+	if choice, ok := p.w.gateFor(d); !ok || choice != "Open restricted" {
+		t.Fatalf("expected restricted choice, got %q (%v)", choice, ok)
+	}
+	p.w.ready = true
+	if _, ok := p.w.gateFor(d); ok {
+		t.Fatal("answered a trust prompt after startup")
+	}
+}
 
 func TestCodexStartupMailWaitsForComposerWithoutDismissal(t *testing.T) {
 	p, pty := settleTestProcess(t)

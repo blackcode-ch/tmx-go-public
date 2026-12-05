@@ -343,6 +343,16 @@ func gateText(label string) string {
 
 // gateFor: the answer to a known start-up screen, if d is one tmx may answer.
 func (w *watcher) gateFor(d screen.Detection) (label string, ok bool) {
+	if w.info.Name == model.HarnessCodex && w.spec.AgentMachine && w.spec.CodexGuardHome != "" && d.State == screen.Trust {
+		if !w.ready && !d.IncompleteMenu {
+			for _, choice := range d.Choices {
+				if strings.EqualFold(strings.TrimSpace(choice.Label), "Open restricted") {
+					return choice.Label, true
+				}
+			}
+		}
+		return "", false
+	}
 	text := strings.Join(w.scr.Lines(), "\n")
 	for _, g := range w.info.Gates {
 		if !g.Rx.MatchString(text) {

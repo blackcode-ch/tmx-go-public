@@ -16,7 +16,8 @@ func TestAgentMachineCodexPolicy(t *testing.T) {
 		{"linux", "", "workspace-write", "never", false},
 		{"linux", "", "workspace-write", "never", true},
 		{"linux", "plan", "read-only", "never", false},
-		{"windows", "", "danger-full-access", "on-request", false},
+		{"windows", "", "danger-full-access", "never", false},
+		{"windows", "plan", "danger-full-access", "untrusted", false},
 	} {
 		codexGOOS = tc.os
 		sandbox, approval := CodexPolicy(runner.Spec{AgentMachine: true, PermissionMode: tc.mode, CodexFullAccess: tc.full})

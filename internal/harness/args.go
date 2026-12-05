@@ -211,7 +211,15 @@ func CodexArgs(spec runner.Spec, launchID string) []string {
 		args = append(args, "-c", "developer_instructions="+tomlString(instr))
 	}
 	args = append(args, codexMCPArgs(spec.MCP, spec.CodexGuardHome == "")...)
+	args = append(args, codexAgentMachineMCPArgs(spec)...)
 	return args
+}
+
+func codexAgentMachineMCPArgs(spec runner.Spec) []string {
+	if spec.AgentMachine && spec.CodexGuardHome != "" && spec.MCP != nil && spec.PermissionMode != "plan" {
+		return []string{"-c", `mcp_servers.tmxg.default_tools_approval_mode="approve"`}
+	}
+	return nil
 }
 
 // CodexMCPArgs configures the tmx MCP server. Its secrets (the agent token) never go on the
@@ -272,6 +280,9 @@ func CodexPolicy(spec runner.Spec) (sandbox, approval string) {
 	case codexGOOS == "windows" && !spec.CodexWindowsSandbox:
 		if plan {
 			return "danger-full-access", "untrusted"
+		}
+		if spec.AgentMachine {
+			return "danger-full-access", "never"
 		}
 		return "danger-full-access", "on-request"
 	case plan:
@@ -381,6 +392,7 @@ func CodexAppServerArgs(spec runner.Spec) []string {
 	args = append(args, "-c", "sandbox_mode="+tomlString(sandbox), "-c", "approval_policy="+tomlString(approval))
 	args = append(args, CodexSandboxArgs(spec)...)
 	args = append(args, codexMCPArgs(spec.MCP, spec.CodexGuardHome == "")...)
+	args = append(args, codexAgentMachineMCPArgs(spec)...)
 	// The support installer explicitly authorizes chat on the assigned owner DM.
 	// Go MCP still enforces agent/chat membership; no command approval changes.
 	if spec.Name == "support-agent" && spec.CodexGuardHome != "" && spec.MCP != nil && !spec.CodexFullAccess {
