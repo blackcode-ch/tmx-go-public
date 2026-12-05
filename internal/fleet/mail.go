@@ -450,7 +450,10 @@ func (f *Fleet) tryDeliver(id string) {
 		f.mu.Unlock()
 		return
 	}
-	if !terminal && priorityMail(msgs[0]) && r.a.State != model.StateIdle {
+	// An urgent non-owner message can use the same working terminal path as
+	// ordinary agent mail. Owner turns and startup/menu waits keep their gates.
+	workingTerminalAgentMail := terminal && r.a.State == model.StateWorking && msgs[0].From != model.Owner
+	if priorityMail(msgs[0]) && r.a.State != model.StateIdle && !workingTerminalAgentMail {
 		f.mu.Unlock()
 		return
 	}

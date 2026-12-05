@@ -269,6 +269,10 @@ func TestTerminalUrgentMailDoesNotWaitForIdle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	sender, err := f.LaunchAgent(OwnerCaller, LaunchRequest{ProjectID: project, Name: "urgent-sender"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	p := e.term.Last(a.ID)
 	f.mu.Lock()
 	f.agents[a.ID].a.State = model.StateWorking
@@ -277,7 +281,7 @@ func TestTerminalUrgentMailDoesNotWaitForIdle(t *testing.T) {
 		{To: a.ID, Body: "urgent marker", Urgent: true},
 		{To: a.ID, Body: "ordinary marker"},
 	} {
-		if _, err := f.SendMessage(OwnerCaller, req); err != nil {
+		if _, err := f.SendMessage(AgentCaller(sender.ID), req); err != nil {
 			t.Fatal(err)
 		}
 	}
