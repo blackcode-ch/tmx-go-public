@@ -291,7 +291,14 @@ func TestSeatWatchdogRealProcesses(t *testing.T) {
 		for _, kind := range []string{"restart", "frozen", "dead"} {
 			old := seats[kind]
 			a := mustAgent(t, f, old.ID)
-			if a.PID <= 0 || a.PID == old.PID || e.chat.Last(a.ID).Spec.SessionID != wedge.SessionID || !sysinfo.Alive(a.PID) || !strings.Contains(mail, a.Name) || !strings.Contains(timelineTexts(t, f, a.ID), "on session "+wedge.SessionID+" reported output") {
+			admission := fmt.Sprintf("Replacement admitted with PID %d ", a.PID)
+			leadReceived := false
+			for _, m := range watchMail(t, f, a.ParentID) {
+				if strings.Contains(m.Body, admission) && strings.Contains(m.Body, wedge.SessionID) && strings.Contains(m.Body, "In-flight work was interrupted") {
+					leadReceived = true
+				}
+			}
+			if !leadReceived || !strings.Contains(mail, admission) || a.PID <= 0 || a.PID == old.PID || e.chat.Last(a.ID).Spec.SessionID != wedge.SessionID || !sysinfo.Alive(a.PID) || !strings.Contains(mail, a.Name) || !strings.Contains(timelineTexts(t, f, a.ID), "on session "+wedge.SessionID+" reported output") {
 				ready = false
 				break
 			}
