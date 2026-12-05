@@ -18,7 +18,19 @@ func (f *Fleet) consume(r *agentRec, proc runner.Process, done chan struct{}) {
 	id := r.a.ID
 	f.mu.Unlock()
 	exited := false
-	for ev := range proc.Events() {
+	events := proc.Events()
+consume:
+	for {
+		var ev runner.Event
+		select {
+		case <-f.ctx.Done():
+			return
+		case next, ok := <-events:
+			if !ok {
+				break consume
+			}
+			ev = next
+		}
 		if ev.Kind == runner.EvExit {
 			exited = true
 			f.handleExit(r, proc, ev.ExitCode, ev.Err)
@@ -51,7 +63,9 @@ func (f *Fleet) handleEvent(r *agentRec, proc runner.Process, ev runner.Event) (
 		}
 	}
 	if r.recoveryEvidence != "" && (ev.Kind == runner.EvOutput || ev.Kind == runner.EvTimeline || ev.Kind == runner.EvProgress) {
-		f.livenessAlertLocked(fmt.Sprintf("%s; replacement PID %d (start %d) on session %s reported %s", r.recoveryEvidence, r.a.PID, r.pidStart, r.a.SessionID, ev.Kind))
+		proof := fmt.Sprintf("%s; replacement PID %d (start %d) on session %s reported %s", r.recoveryEvidence, r.a.PID, r.pidStart, r.a.SessionID, ev.Kind)
+		f.livenessAlertLocked(proof)
+		f.appendLocked(r, model.TimelineEntry{Kind: model.EntrySystem, Text: proof})
 		r.recoveryEvidence = ""
 	}
 	f.observeTasksLocked(r, ev)

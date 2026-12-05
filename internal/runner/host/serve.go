@@ -67,6 +67,9 @@ func Run(dir string) error {
 		Token: spec.Token, Piped: spec.Piped, Protocol: protocol}
 	if rows, err := sysinfo.Procs(); err == nil {
 		for _, p := range rows {
+			if p.PID == in.ChildPID && p.PPID == in.PID {
+				in.ChildStart = p.Start
+			}
 			if p.PID == in.PID {
 				in.Start, in.Image = p.Start, p.Name
 			}

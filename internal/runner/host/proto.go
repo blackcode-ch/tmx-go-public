@@ -73,15 +73,16 @@ type Spec struct {
 
 // info is a running host.
 type info struct {
-	PID      int    `json:"pid"`       // the host
-	Start    int64  `json:"start"`     // the host's start time (sysinfo.Proc.Start): its identity
-	Image    string `json:"image"`     // the host's executable name as the OS lists it (sysinfo.Proc.Name)
-	ChildPID int    `json:"child_pid"` // the program
-	Port     int    `json:"port"`
-	Secret   string `json:"secret"`
-	Token    string `json:"token"`
-	Piped    bool   `json:"piped"`
-	Protocol int    `json:"protocol"`
+	PID        int    `json:"pid"`   // the host
+	Start      int64  `json:"start"` // the host's start time (sysinfo.Proc.Start): its identity
+	Image      string `json:"image"` // the host's executable name as the OS lists it (sysinfo.Proc.Name)
+	ChildStart int64  `json:"child_start,omitempty"`
+	ChildPID   int    `json:"child_pid"` // the program
+	Port       int    `json:"port"`
+	Secret     string `json:"secret"`
+	Token      string `json:"token"`
+	Piped      bool   `json:"piped"`
+	Protocol   int    `json:"protocol"`
 }
 
 const protocol = 3

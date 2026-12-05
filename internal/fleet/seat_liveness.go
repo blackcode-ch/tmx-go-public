@@ -14,7 +14,17 @@ func (r *agentRec) bindProcess(proc runner.Process) {
 	if _, virtual := proc.(interface{ VirtualPID() }); virtual {
 		r.pidStart = -1
 	} else {
-		r.pidStart = sysinfo.ProcessStart(r.a.PID)
+		r.pidStart = 0
+		if born, ok := proc.(interface{ PIDStart() int64 }); ok {
+			r.pidStart = born.PIDStart()
+		}
+		if r.pidStart == 0 {
+			if tracked, ok := sysinfo.RegisteredRoot(r.a.PID); ok {
+				r.pidStart = tracked.Start
+			} else {
+				r.pidStart = sysinfo.ProcessStart(r.a.PID)
+			}
+		}
 	}
 	r.lastProgress = time.Now()
 	r.lastUsage = nil
@@ -52,14 +62,38 @@ func (f *Fleet) startLivenessLoop() {
 }
 
 func (f *Fleet) checkSeatLiveness(now time.Time) {
+	// Process enumeration can be slow on a busy node. Sample outside Fleet.mu,
+	// then apply only to the runner generation we actually measured.
+	f.mu.Lock()
+	samples := make(map[runner.Process]int)
+	for _, r := range f.agents {
+		if r.proc != nil && r.pidStart > 0 && r.a.State == model.StateWorking && r.a.Desired == "running" {
+			samples[r.proc] = r.a.PID
+		}
+	}
+	f.mu.Unlock()
+	usage := make(map[runner.Process]map[sysinfo.Proc]sysinfo.Usage, len(samples))
+	if len(samples) > 0 {
+		rows, _ := sysinfo.Procs()
+		for proc, pid := range samples {
+			usage[proc] = seatUsage(rows, pid)
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.closed {
 		return
 	}
-	var processes []sysinfo.Proc
 	for _, r := range f.agents {
-		if r.proc == nil || r.detaching || r.starting {
+		if r.detaching || r.starting || r.hostStopping || r.hostUnknown || r.hostRetrying {
+			continue
+		}
+		if r.proc == nil {
+			if r.a.Desired == "running" && !r.stopping && !r.switching && !r.goHome && !r.recovery.pending && r.a.State != model.StateQueued && r.a.ShelvedAt == 0 {
+				r.a.State, r.a.PID, r.a.Error = model.StateExited, 0, "no live harness"
+				f.scheduleRecoveryLocked(r)
+				f.saveAgentLocked(r)
+			}
 			continue
 		}
 		proc := r.proc
@@ -70,13 +104,8 @@ func (f *Fleet) checkSeatLiveness(now time.Time) {
 		if r.a.Desired != "running" || r.stopping || r.stallHandled || r.a.State != model.StateWorking {
 			continue
 		}
-		if r.pidStart > 0 {
-			if processes == nil {
-				processes, _ = sysinfo.Procs()
-			}
-			if r.toolProgress(processes) {
-				r.lastProgress = now
-			}
+		if r.recordUsage(usage[proc]) {
+			r.lastProgress = now
 		}
 		limit := 10 * time.Minute
 		if cfg := f.opts.Watch; cfg != nil && cfg.StallSeconds[string(r.a.Harness)] > 0 {
@@ -111,6 +140,7 @@ func (f *Fleet) retireDeadLocked(r *agentRec) {
 		old.Retire()
 	}
 	f.handleExitLocked(r, r.proc, 1, err)
+	f.goTracked(func() { f.afterExit(r); f.afterSwitchExit(r) })
 }
 
 // With digests disabled, a recovery still sends its evidence to the head.
@@ -123,19 +153,23 @@ func (f *Fleet) livenessAlertLocked(evidence string) {
 }
 
 // A tool can make measurable progress for minutes without writing a timeline entry.
-func (r *agentRec) toolProgress(rows []sysinfo.Proc) bool {
-	tree := sysinfo.Tree(rows, r.a.PID)
-	if len(tree) == 0 || tree[0].Start != r.pidStart {
-		return false
-	}
-	next := make(map[sysinfo.Proc]sysinfo.Usage, len(tree))
-	active := false
+func seatUsage(rows []sysinfo.Proc, pid int) map[sysinfo.Proc]sysinfo.Usage {
+	tree := sysinfo.Tree(rows, pid)
+	result := make(map[sysinfo.Proc]sysinfo.Usage, len(tree))
 	for _, p := range tree {
-		u, ok := sysinfo.ProcUsage(p.PID)
-		if !ok {
-			continue
+		if u, ok := sysinfo.ProcUsage(p.PID); ok {
+			result[p] = u
 		}
-		next[p] = u
+	}
+	return result
+}
+
+func (r *agentRec) recordUsage(next map[sysinfo.Proc]sysinfo.Usage) bool {
+	active := false
+	for p, u := range next {
+		if p.PID == r.a.PID && p.Start != r.pidStart {
+			return false
+		}
 		if old, ok := r.lastUsage[p]; ok && (u.CPU-old.CPU >= time.Second || u.Written > old.Written+65536 || u.Read > old.Read+65536) {
 			active = true
 		}

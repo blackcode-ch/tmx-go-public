@@ -162,18 +162,21 @@ func TestSeatWatchdogRealProcesses(t *testing.T) {
 	}
 	deadline := time.Now().Add(2 * time.Minute)
 	for time.Now().Before(deadline) {
-		dead, frozen := seats["dead"], seats["frozen"]
+		dead := seats["dead"]
 		mail := ""
 		for _, m := range watchMail(t, f, head.ID) {
 			mail += m.Body
 		}
-		if strings.Contains(strings.Join(e.chat.Last(dead.ID).Sent(), " "), "queued-wedge-regression") && e.chat.Last(seats["restart"].ID).Spec.SessionID == wedge.SessionID && strings.Contains(mail, "wedged-restart") && e.chat.Last(dead.ID).Spec.SessionID == wedge.SessionID && e.chat.Last(frozen.ID).Spec.SessionID == wedge.SessionID && strings.Contains(mail, dead.Name) && strings.Contains(mail, frozen.Name) {
-			for _, kind := range []string{"restart", "frozen", "dead"} {
-				a := mustAgent(t, f, seats[kind].ID)
-				if a.PID == seats[kind].PID || a.PID <= 0 || !sysinfo.Alive(a.PID) {
-					t.Fatalf("%s replacement is not a new live PID: %d", kind, a.PID)
-				}
+		ready := true
+		for _, kind := range []string{"restart", "frozen", "dead"} {
+			old := seats[kind]
+			a := mustAgent(t, f, old.ID)
+			if a.PID <= 0 || a.PID == old.PID || e.chat.Last(a.ID).Spec.SessionID != wedge.SessionID || !sysinfo.Alive(a.PID) || !strings.Contains(mail, a.Name) || !strings.Contains(timelineTexts(t, f, a.ID), "on session "+wedge.SessionID+" reported output") {
+				ready = false
+				break
 			}
+		}
+		if ready && strings.Contains(strings.Join(e.chat.Last(dead.ID).Sent(), " "), "queued-wedge-regression") {
 			delivered := 0
 			for _, p := range e.chat.Procs() {
 				for _, msg := range p.Sent() {
@@ -198,4 +201,76 @@ func TestSeatWatchdogRealProcesses(t *testing.T) {
 	}
 	t.Logf("head mail: %+v", watchMail(t, f, head.ID))
 	t.Fatal("same-session recovery and head mail did not arrive within two minutes")
+}
+
+func TestReusedPIDDoesNotStopItsNewOwner(t *testing.T) {
+	e := newEnv(t)
+	e.chatRunner = blockedRunner{e.chat, t}
+	f := e.started()
+	a := launch(t, f, "wedged-reused", "")
+	p := e.chat.Last(a.ID)
+	p.State(model.StateWorking)
+	waitState(t, f, a.ID, model.StateWorking)
+	f.mu.Lock()
+	r := f.agents[a.ID]
+	pid := r.a.PID
+	r.pidStart++
+	r.mailHandoff = true
+	f.mu.Unlock()
+	got, err := f.StopAgent(OwnerCaller, a.ID)
+	if err != nil || got.State != model.StateStopped || got.Desired != "stopped" || !sysinfo.Alive(pid) {
+		t.Fatalf("reused PID was signalled or seat stuck: %+v %v", got, err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if r.mailHandoff || r.recovery.pending {
+		t.Fatal("retired seat retained a mail claim or queued a restart")
+	}
+}
+
+func TestWaitingSeatGetsFullProgressWindowAfterResume(t *testing.T) {
+	e := newEnv(t)
+	f := e.started()
+	a := launch(t, f, "approval-resume", "")
+	f.mu.Lock()
+	r := f.agents[a.ID]
+	r.a.State = model.StateWaiting
+	f.saveAgentLocked(r)
+	r.lastProgress = time.Now().Add(-time.Hour)
+	f.mu.Unlock()
+	f.checkSeatLiveness(time.Now())
+	f.mu.Lock()
+	r.a.State = model.StateWorking
+	f.saveAgentLocked(r)
+	f.mu.Unlock()
+	f.checkSeatLiveness(time.Now())
+	if got := mustAgent(t, f, a.ID); got.State != model.StateWorking || got.PID != a.PID {
+		t.Fatal(got)
+	}
+}
+
+func TestSeatMeasuresSilentToolIO(t *testing.T) {
+	pid := os.Getpid()
+	rows, err := sysinfo.Procs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := agentRec{a: model.Agent{PID: pid}, pidStart: sysinfo.ProcessStart(pid)}
+	r.recordUsage(seatUsage(rows, pid))
+	file, err := os.CreateTemp(t.TempDir(), "tool-work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = file.Write(make([]byte, 2<<20)); err != nil {
+		t.Fatal(err)
+	}
+	if err = file.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	if err = file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !r.recordUsage(seatUsage(rows, pid)) {
+		t.Fatal("silent disk activity did not count as progress")
+	}
 }

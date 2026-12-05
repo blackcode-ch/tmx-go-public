@@ -203,10 +203,16 @@ func (r chatRunner) Reattach(ctx context.Context, spec runner.Spec) (runner.Proc
 // Detach leaves a hosted claude running and ends this process's view of it (a daemon
 // restart): its events close without EvExit, and the next daemon gets the handover. Claude
 // as the daemon's own child cannot be detached (false).
+func (p *process) PIDStart() int64 {
+	if child, ok := p.c.(interface{ PIDStart() int64 }); ok {
+		return child.PIDStart()
+	}
+	return 0
+}
 func (p *process) Retire() {
 	switch c := p.c.(type) {
 	case hostPipes:
-		_ = c.Close()
+		c.Retire()
 	case *localPipes:
 		if out, ok := c.stdout.(io.Closer); ok {
 			_ = out.Close()

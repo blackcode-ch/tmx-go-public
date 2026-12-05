@@ -361,7 +361,19 @@ func newProcess(c conduit, l launch, spec runner.Spec, guardLease *codexguard.Le
 // restart): its events close without EvExit. A program in the daemon's own pty cannot be
 // detached (false).
 // Retire closes the endpoint of a positively identified dead child.
-func (p *process) Retire() { _ = p.c.Close() }
+func (p *process) PIDStart() int64 {
+	if child, ok := p.c.(interface{ PIDStart() int64 }); ok {
+		return child.PIDStart()
+	}
+	return 0
+}
+func (p *process) Retire() {
+	if h, ok := p.c.(*host.Conn); ok {
+		h.Retire()
+		return
+	}
+	_ = p.c.Close()
+}
 
 func (p *process) Detach() bool {
 	if _, ok := p.c.(*host.Conn); !ok {
