@@ -289,7 +289,7 @@ func TestSeatWatchdogRealProcesses(t *testing.T) {
 		}
 		seats[kind] = a
 	}
-	deadline := time.Now().Add(2 * time.Minute)
+	deadline := started.Add(2 * time.Minute)
 	for time.Now().Before(deadline) {
 		dead := seats["dead"]
 		mail := ""

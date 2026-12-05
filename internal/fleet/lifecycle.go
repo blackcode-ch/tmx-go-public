@@ -397,8 +397,16 @@ func (f *Fleet) startAgentOpts(id, prompt string, o startOpts) error {
 	r.bindProcess(proc)
 	if r.recoveryEvidence != "" && r.a.Desired == "running" {
 		msg := fmt.Sprintf("%s. Replacement admitted with PID %d (start %d), requested conversation %s. In-flight work was interrupted and may need follow-up.", r.recoveryEvidence, r.a.PID, r.pidStart, spec.SessionID)
-		f.livenessAlertLocked(msg)
-		if lead := f.agents[r.a.ParentID]; lead != nil && !isHead(lead) {
+		// Admit mail immediately, independently of the next watch digest tick.
+		if f.watch.board.on() {
+			f.watch.board.report(model.WatchItem{Note: true, Text: msg})
+		}
+		f.goTracked(func() { f.deliverWatch(msg, true) })
+		leadID := r.a.ParentID
+		if project := f.projects[r.a.ProjectID]; project != nil && project.LeadID != "" {
+			leadID = project.LeadID
+		}
+		if lead := f.agents[leadID]; lead != nil && !isHead(lead) {
 			id := lead.a.ID
 			f.goTracked(func() { f.deliverWatchTo(id, msg, true) })
 		}
