@@ -597,7 +597,6 @@ func (f *Fleet) specLocked(r *agentRec, ext extServers) (runner.Spec, error) {
 				suffix = "\n" + p
 			}
 		}
-		suffix += "\n\n" + f.welcomeLocked(a)
 		var err error
 		spec.SystemPrompt, spec.SystemPromptFile, err = f.agentInstructionsLocked(a, suffix)
 		if err != nil {

@@ -21,6 +21,7 @@ func (f *Fleet) agentInstructionsLocked(a model.Agent, suffix string) (text, pat
 	// Capture one catalog version per launch. Compute the existing profile and
 	// fleet rules before appending the digest so it cannot demote those rules.
 	digest := f.resourceDigestLocked()
+	suffix += "\n\n" + f.welcomeLocked(a)
 	text = f.fullSystemPromptLocked(a, false) + suffix + digest
 	oversized := rules.Units(text) > PromptCap-promptMargin
 	windowsClaudeTerminal := runtime.GOOS == "windows" && a.Harness == model.HarnessClaude && a.Mode == model.ModeTerminal
