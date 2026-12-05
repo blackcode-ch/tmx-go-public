@@ -36,11 +36,13 @@ const EventBuffer = 1024
 const (
 	stderrTail = 8 << 10
 	killGrace  = 3 * time.Second
-	// exitTimeout bounds waitExit: how long Stop waits, after killing the process, for the
-	// event loop to end once the process itself is confirmed dead (sysinfo.Alive).
+	// exitTimeout is Stop's defensive outer bound on the final wait for p.done after a kill,
+	// in case run somehow does not end within it (see run's own drainGrace bound, which is
+	// normally what ends it).
 	exitTimeout = 5 * time.Second
-	// deadPollInterval is how often waitExit rechecks sysinfo.Alive and p.done.
-	deadPollInterval = 500 * time.Millisecond
+	// drainGrace is how long run, once cmd.Wait confirms the process itself has exited,
+	// keeps waiting for its stdout read to end on its own before forcing it closed.
+	drainGrace = 1 * time.Second
 )
 
 // deniedDefault is the fleet's deny message when the owner gave none; only a real reason is
@@ -101,7 +103,7 @@ func (r chatRunner) Start(ctx context.Context, spec runner.Spec) (runner.Process
 		return nil, err
 	}
 	p := &process{
-		cmd: cmd, stdin: stdin, stdout: stdout,
+		cmd: cmd, stdin: stdin,
 		events:     make(chan runner.Event, EventBuffer),
 		stderr:     &tailBuffer{max: stderrTail},
 		done:       make(chan struct{}),
@@ -176,8 +178,7 @@ type process struct {
 	guardLease *codexguard.Lease
 	cmd        *exec.Cmd
 	stdin      io.WriteCloser
-	stdout     io.ReadCloser // closed by waitExit to unblock run's read once cmd is confirmed dead
-	wmu        sync.Mutex    // serialises stdin writes
+	wmu        sync.Mutex // serialises stdin writes
 	seq        atomic.Int64
 
 	mu     sync.Mutex // guards parser and emission order
@@ -300,7 +301,10 @@ func (p *process) closeInput() {
 }
 
 // Stop closes stdin (the app-server exits on EOF: verified with 0.163), then on ctx expiry
-// terminates the process group and kills it after killGrace.
+// terminates the process group and kills it after killGrace. run reaps the process (cmd.Wait)
+// independently of draining its stdout, so once a kill actually ends the process, p.done
+// closes within drainGrace of that regardless of the pipe; exitTimeout is a defensive outer
+// bound in case it somehow does not, and is reported rather than swallowed.
 func (p *process) Stop(ctx context.Context) error {
 	p.closeInput()
 	select {
@@ -315,53 +319,64 @@ func (p *process) Stop(ctx context.Context) error {
 	case <-time.After(killGrace):
 	}
 	kill(p.cmd)
-	return p.waitExit()
-}
-
-// waitExit bounds the wait for p.done once the process has been killed. A descendant it
-// spawned may have inherited the stdout handle (the default on Windows unless a tool clears
-// it) and still be holding the pipe open, so run's read of stdout never sees EOF and p.done
-// never closes even though the process itself is gone. Once sysinfo.Alive confirms the
-// process is dead, waitExit closes our read end so that blocked read ends on error, driving
-// the ordinary cmd.Wait/EvExit/close(p.done) sequence in run -- no exit is synthesized here.
-// A process sysinfo still reports alive is left alone: closing stdout under it would cut off
-// output from something that is genuinely still running.
-func (p *process) waitExit() error {
-	deadline := time.Now().Add(exitTimeout)
-	closedStdout := false
-	for {
-		wait := min(deadPollInterval, time.Until(deadline))
-		if wait <= 0 {
-			return nil
-		}
-		select {
-		case <-p.done:
-			return nil
-		case <-time.After(wait):
-		}
-		if !closedStdout && p.cmd.Process != nil && !sysinfo.Alive(p.cmd.Process.Pid) {
-			_ = p.stdout.Close()
-			closedStdout = true
-		}
+	select {
+	case <-p.done:
+		return nil
+	case <-time.After(exitTimeout):
+		return fmt.Errorf("codex: process did not end within %s of being killed", exitTimeout)
 	}
 }
 
-func (p *process) run(stdout io.Reader) {
-	br := bufio.NewReaderSize(stdout, 64<<10)
-	for {
-		line, err := br.ReadBytes('\n')
-		if len(line) > 0 {
-			p.mu.Lock()
-			if e := p.apply(p.parser.line(line)); e != nil {
-				p.log.Debug("codex: reply not sent", "err", e)
+// run drains stdout and reaps the process (cmd.Wait) concurrently rather than one after the
+// other: a descendant the process spawned may have inherited the stdout handle (the default
+// on Windows unless a tool clears it, and possible for any child left unreaped on Unix) and
+// keep the pipe's write end open after the process itself is gone, so waiting for the read to
+// end on its own before reaping -- as "incorrect to call Wait before all reads from the pipe
+// have completed" in the os/exec docs would have it -- can wait forever on output that can
+// never arrive. Once cmd.Wait confirms the process itself has exited, run gives the read
+// drainGrace to end normally (preserving any output already sitting in the pipe), and only
+// past that forces it closed; a process still running is never touched this way.
+func (p *process) run(stdout io.ReadCloser) {
+	readDone := make(chan struct{})
+	go func() {
+		defer close(readDone)
+		br := bufio.NewReaderSize(stdout, 64<<10)
+		for {
+			line, err := br.ReadBytes('\n')
+			if len(line) > 0 {
+				p.mu.Lock()
+				if e := p.apply(p.parser.line(line)); e != nil {
+					p.log.Debug("codex: reply not sent", "err", e)
+				}
+				p.mu.Unlock()
 			}
-			p.mu.Unlock()
+			if err != nil {
+				return
+			}
 		}
-		if err != nil {
-			break
+	}()
+
+	reaped := make(chan struct{})
+	var waitErr error
+	go func() {
+		waitErr = p.cmd.Wait()
+		close(reaped)
+	}()
+
+	select {
+	case <-readDone:
+		<-reaped // a real exit: Wait follows the read's own EOF almost at once
+	case <-reaped:
+		select {
+		case <-readDone:
+		case <-time.After(drainGrace):
+			// The process is confirmed gone but the read has not ended: something else
+			// still holds the pipe open. There is nothing left to drain for.
+			_ = stdout.Close()
+			<-readDone
 		}
 	}
-	waitErr := p.cmd.Wait()
+
 	reapGroup(p.cmd)
 	if p.guardLease != nil {
 		p.guardLease.Close()

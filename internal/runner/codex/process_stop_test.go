@@ -8,15 +8,15 @@ import (
 	"time"
 
 	"github.com/blackcode-ch/tmx-go/internal/runner"
-	"github.com/blackcode-ch/tmx-go/internal/sysinfo"
 )
 
-// quickExitProcess starts a real process (the test binary in fake-codex mode) and waits,
-// without reaping it, for the OS to confirm it has exited, so its PID is a real one the OS
-// now reports as dead. The real cmd.Wait() call stays inside p.run(), as in production;
-// calling it from the test as well would double-Wait the same *exec.Cmd.
-func quickExitProcess(t *testing.T) *exec.Cmd {
-	t.Helper()
+// TestStopEndsBlockedReadOnConfirmedDeadChild reproduces the wedge seen in production: the
+// harness process has exited, but something else (an orphaned descendant that inherited the
+// stdout handle, as happens by default on Windows, or simply the child left unreaped on Unix)
+// still holds the write end of its stdout pipe open. run's read of that pipe never sees EOF on
+// its own, so reaping (cmd.Wait, which is what actually confirms and -- on Unix -- collects the
+// exit) must not depend on that read completing first.
+func TestStopEndsBlockedReadOnConfirmedDeadChild(t *testing.T) {
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -30,34 +30,16 @@ func quickExitProcess(t *testing.T) *exec.Cmd {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	_ = stdin.Close() // EOF: the fake app-server exits at once
-	deadline := time.Now().Add(5 * time.Second)
-	for sysinfo.Alive(cmd.Process.Pid) {
-		if time.Now().After(deadline) {
-			t.Fatal("quick-exit process did not exit")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	return cmd
-}
-
-// TestStopEndsBlockedReadOnConfirmedDeadChild reproduces the wedge seen in production: the
-// harness process has already exited, but something else (an orphaned descendant that
-// inherited the stdout handle, as happens by default on Windows) still holds the write end of
-// its stdout pipe open. run's read of that pipe never sees EOF on its own, so without the
-// sysinfo.Alive fallback in waitExit, Stop would block forever on <-p.done.
-func TestStopEndsBlockedReadOnConfirmedDeadChild(t *testing.T) {
-	cmd := quickExitProcess(t)
+	_ = stdin.Close() // EOF: the fake app-server exits at once (left unreaped on purpose)
 
 	pr, pw, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pw.Close() // stands in for the descendant that kept the handle open
+	defer pw.Close() // stands in for a descendant that kept the handle open
 
 	p := &process{
 		cmd:    cmd,
-		stdout: pr,
 		events: make(chan runner.Event, EventBuffer),
 		stderr: &tailBuffer{max: stderrTail},
 		done:   make(chan struct{}),
