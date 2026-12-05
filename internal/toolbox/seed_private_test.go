@@ -78,6 +78,24 @@ func TestPrivateSeedIsValidAndComplete(t *testing.T) {
 	}
 }
 
+func TestPrivateSeedMemoriesNumbering(t *testing.T) {
+	list := loadPrivateSeed(t)
+	parent, present := Find(list, "memories")
+	if !present {
+		t.Skip("this seed predates the Memories inventory")
+	}
+	if parent.NumberAlias() != "31" {
+		t.Fatalf("Memories number = %q, want 31", parent.NumberAlias())
+	}
+	for child := 1; child <= 8; child++ {
+		alias := "31." + strconv.Itoa(child)
+		row := privateFind(t, list, alias)
+		if row.Number != 31 || row.SubNumber != child || row.Parent != parent.ID {
+			t.Fatalf("invalid permanent child %s: %+v", alias, row)
+		}
+	}
+}
+
 // tmx-lead's corrections to the spec, 17 Nov.
 func TestPrivateSeedCorrections(t *testing.T) {
 	list := loadPrivateSeed(t)

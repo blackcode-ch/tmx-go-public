@@ -81,7 +81,7 @@ func cloneDeclared(r Resource) Resource {
 
 func cleanOverlay(row Overlay) (Overlay, error) {
 	row.Resource = cloneDeclared(row.Resource)
-	if row.Resource.Number != 0 {
+	if row.Resource.Number != 0 || row.Resource.SubNumber != 0 {
 		return Overlay{}, errors.New("catalog numbers are assigned only by the fleet seed")
 	}
 	if row.Revision == 0 || row.Revision == math.MaxUint64 {
@@ -121,8 +121,7 @@ func (c *Catalog) EffectiveWithBase(base []Resource) []Resource {
 	for i, r := range list {
 		seen[r.ID] = true
 		if row, ok := c.rows[r.ID]; ok {
-			list[i] = cloneDeclared(row.Resource)
-			list[i].Number = r.Number
+			list[i] = restoreCatalogNumber(row.Resource, r)
 		}
 	}
 	for _, row := range sortedOverlay(c.rows) {
@@ -131,6 +130,15 @@ func (c *Catalog) EffectiveWithBase(base []Resource) []Resource {
 		}
 	}
 	return list
+}
+
+func restoreCatalogNumber(row, declaration Resource) Resource {
+	r := cloneDeclared(row)
+	r.Number, r.SubNumber = declaration.Number, declaration.SubNumber
+	if declaration.SubNumber > 0 {
+		r.Parent = declaration.Parent
+	}
+	return r
 }
 
 func sortedOverlay(rows map[string]Overlay) []Overlay {
@@ -157,7 +165,7 @@ func (c *Catalog) PatchWithBase(id string, patch json.RawMessage, seed []Resourc
 	}
 	for key := range changes {
 		switch strings.ToLower(key) {
-		case "number":
+		case "number", "sub_number":
 			return Resource{}, fmt.Errorf("%w: the catalog number is permanent and cannot be edited", ErrInvalidPatch)
 		case "id", "source", "health", "meter":
 			return Resource{}, fmt.Errorf("%w: the %s field cannot be edited", ErrInvalidPatch, key)
@@ -165,20 +173,20 @@ func (c *Catalog) PatchWithBase(id string, patch json.RawMessage, seed []Resourc
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	base, declared := Find(seed, id)
+	decl, declared := Find(seed, id)
 	if declared {
-		id = base.ID
+		id = decl.ID
 	}
 	current, exists := c.rows[id]
 	if !declared && !exists {
 		return Resource{}, fmt.Errorf("%w: new resources require coordinated catalog number allocation", ErrInvalidPatch)
 	}
-	number := base.Number
+	base := decl
 	if exists {
-		base = current.Resource
+		base = restoreCatalogNumber(current.Resource, decl)
 	}
 	resource := cloneDeclared(base)
-	resource.Number = 0
+	resource.Number, resource.SubNumber = 0, 0
 	dec := json.NewDecoder(bytes.NewReader(patch))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&resource); err != nil {
@@ -186,6 +194,9 @@ func (c *Catalog) PatchWithBase(id string, patch json.RawMessage, seed []Resourc
 	}
 	if resource.ID != id || resource.Source != SourceDeclared || resource.Health != nil || resource.Meter != nil {
 		return Resource{}, fmt.Errorf("%w: resource ID and live fields cannot be edited", ErrInvalidPatch)
+	}
+	if decl.SubNumber > 0 && resource.Parent != decl.Parent {
+		return Resource{}, fmt.Errorf("%w: a numbered child's parent is permanent", ErrInvalidPatch)
 	}
 	for _, secret := range resource.Secrets {
 		if secret.Stored != nil {
@@ -200,16 +211,12 @@ func (c *Catalog) PatchWithBase(id string, patch json.RawMessage, seed []Resourc
 		return Resource{}, fmt.Errorf("%w: %s", ErrInvalidPatch, err)
 	}
 	if exists && compareResources(next.Resource, current.Resource) == 0 {
-		resource = cloneDeclared(current.Resource)
-		resource.Number = number
-		return resource, nil
+		return restoreCatalogNumber(current.Resource, decl), nil
 	}
 	if err := c.saveChanges(map[string]Overlay{id: next}); err != nil {
 		return Resource{}, err
 	}
-	resource = cloneDeclared(next.Resource)
-	resource.Number = number
-	return resource, nil
+	return restoreCatalogNumber(next.Resource, decl), nil
 }
 
 func (c *Catalog) checkParent(r Resource, seed []Resource) error {

@@ -23,6 +23,7 @@ export interface ResourceAction {
 
 export interface Resource {
   number?: number;
+  sub_number?: number;
   id: string;
   name: string;
   kind: ResourceKind;
@@ -201,17 +202,44 @@ export function secretText(s: { name: string; stored?: boolean }): string {
 }
 
 export function findResource(list: Resource[], id: string | undefined): Resource | undefined {
-  return id ? list.find((r) => r.id === id || (r.number !== undefined && String(r.number) === id)) : undefined;
+  return id ? (list.find((r) => resourceNumber(r) === id) ?? list.find((r) => r.id === id)) : undefined;
+}
+
+/** The sub-number is an integer label, so 31.1 and 31.10 are distinct. */
+export function resourceNumber(r: Resource): string {
+  if (!r.number) return "";
+  return r.sub_number ? `${r.number}.${r.sub_number}` : String(r.number);
 }
 
 /** Search over what a person would type: name, id, holder, machine, summary, rule. */
 export function filterResources(list: Resource[], query: string): Resource[] {
   const q = query.trim().toLowerCase();
   if (!q) return list;
+  const number = q.replace(/^#/, "");
   return list.filter((r) =>
-    (r.number !== undefined && String(r.number) === q) ||
+    (number !== "" && (resourceNumber(r) === number || (!!r.number && String(r.number) === number))) ||
     [r.name, r.id, r.holder, r.machine, r.holder_note, r.summary, r.rule.text, r.how, STATE_LABEL[r.state]].some((v) => v?.toLowerCase().includes(q)),
   );
+}
+
+/** A numbered child stays visible on its own when the parent is filtered out. */
+export function nestNumberedResources(list: Resource[]): { roots: Resource[]; children: Map<string, Resource[]> } {
+  const ids = new Set(list.map((r) => r.id));
+  const roots: Resource[] = [];
+  const children = new Map<string, Resource[]>();
+  for (const r of list) {
+    if (r.sub_number && r.parent && ids.has(r.parent)) {
+      const siblings = children.get(r.parent) ?? [];
+      siblings.push(r);
+      children.set(r.parent, siblings);
+    } else {
+      roots.push(r);
+    }
+  }
+  for (const siblings of children.values()) {
+    siblings.sort((a, b) => (a.sub_number ?? 0) - (b.sub_number ?? 0));
+  }
+  return { roots, children };
 }
 
 /** Whose face it shows to the world; "" when it shows none. */

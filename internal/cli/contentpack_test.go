@@ -21,7 +21,9 @@ func TestContentPackReservesNumberedSeed(t *testing.T) {
 	seed := toolbox.Resource{ID: "original", Number: 17, Name: "Original", Kind: toolbox.KindTool,
 		Summary: "Original declaration.", Identity: toolbox.Identity{Who: "none"},
 		Rule: toolbox.Rule{Text: "Use locally."}, State: toolbox.StateWorks}
-	raw, err := json.Marshal([]toolbox.Resource{seed})
+	child := seed
+	child.ID, child.Parent, child.SubNumber = "original-child", seed.ID, 1
+	raw, err := json.Marshal([]toolbox.Resource{seed, child})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,6 +45,17 @@ func TestContentPackReservesNumberedSeed(t *testing.T) {
 		err := validateNumberedSeed(contentpack.Payload{Resources: []toolbox.Resource{r}})
 		if (err == nil) != tc.valid {
 			t.Errorf("resource %s numbered %d: %v", tc.id, tc.number, err)
+		}
+	}
+	for _, patch := range []func(*toolbox.Resource){
+		func(r *toolbox.Resource) { r.ID = "other-child" },
+		func(r *toolbox.Resource) { r.SubNumber = 10 },
+		func(r *toolbox.Resource) { r.Parent = "different-parent" },
+	} {
+		r := child
+		patch(&r)
+		if err := validateNumberedSeed(contentpack.Payload{Resources: []toolbox.Resource{r}}); err == nil {
+			t.Fatalf("accepted change to an embedded numbered child: %+v", r)
 		}
 	}
 }

@@ -17,9 +17,23 @@ import (
 	"github.com/blackcode-ch/tmx-go/internal/fleet"
 	"github.com/blackcode-ch/tmx-go/internal/peers"
 	"github.com/blackcode-ch/tmx-go/internal/toolbox"
+	"github.com/blackcode-ch/tmx-go/internal/toolbox/toolboxtest"
 )
 
 func TestSignedContentPackAcrossAuthenticatedFleet(t *testing.T) {
+	seed := toolboxtest.Install(t)
+	for i := range seed {
+		if seed[i].ID == "ai-accounts" {
+			seed[i].Number = 5
+		}
+	}
+	baseline, err := json.Marshal(seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := toolbox.SetSeed(baseline); err != nil {
+		t.Fatal(err)
+	}
 	public, private, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -100,6 +114,10 @@ func TestSignedContentPackAcrossAuthenticatedFleet(t *testing.T) {
 		if status := n.owner.do("GET", "/api/toolbox/75", nil, &r); status != http.StatusOK ||
 			r.ID != "signed-resource" || r.Number != 75 || r.Summary != summary {
 			t.Fatalf("toolbox response %d: %+v", status, r)
+		}
+		if status := n.owner.do("GET", "/api/toolbox/5", nil, &r); status != http.StatusOK ||
+			r.ID != "ai-accounts" || r.Number != 5 {
+			t.Fatalf("partial signed pack removed an embedded number: %d %+v", status, r)
 		}
 	}
 	checkToolbox(a, "First signed declaration.")

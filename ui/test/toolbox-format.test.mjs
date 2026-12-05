@@ -13,8 +13,10 @@ import {
   holderFull,
   holderShort,
   identityText,
+  nestNumberedResources,
   needsAttention,
   routeText,
+  resourceNumber,
   secretText,
   shortDate,
   statusOf,
@@ -118,6 +120,25 @@ test("search covers names, holders, rules and the state word", () => {
   assert.deepEqual(ids("BOX-C"), ["phone"]);
   assert.deepEqual(ids("not verified"), ["disk", "mail"]);
   assert.deepEqual(ids("zzz"), []);
+});
+
+test("numbered children resolve and search as integer aliases, and nest under a visible parent", () => {
+  const memories = res("memories", "storage", "works", { number: 31 });
+  const one = res("memory-one", "storage", "works", { number: 31, sub_number: 1, parent: "memories" });
+  const ten = res("memory-ten", "tool", "works", { number: 31, sub_number: 10, parent: "memories" });
+  const old = res("old-number", "storage", "works", { number: 30 });
+  const rows = [ten, memories, old, one];
+  assert.equal(resourceNumber(old), "30");
+  assert.equal(resourceNumber(one), "31.1");
+  assert.equal(findResource(rows, "31"), memories);
+  assert.equal(findResource(rows, "31.1"), one);
+  assert.equal(findResource(rows, "31.10"), ten);
+  assert.equal(findResource(rows, "031.1"), undefined);
+  assert.deepEqual(filterResources(rows, "#31.1"), [one]);
+  const family = nestNumberedResources(filterResources(rows, "31"));
+  assert.deepEqual(family.roots, [memories]);
+  assert.deepEqual(family.children.get("memories"), [one, ten]);
+  assert.deepEqual(nestNumberedResources([one]).roots, [one]);
 });
 
 test("the page is where the owner expects it: #/resources, directly above Usage", async () => {

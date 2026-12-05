@@ -107,12 +107,24 @@ func (s *Server) toolboxList(r *http.Request) ([]toolbox.Resource, toolbox.Live)
 }
 
 func (s *Server) toolboxBase() []toolbox.Resource {
+	seed := toolbox.Seed()
 	if s.contentPack != nil {
 		if pack, ok := s.contentPack.Current(); ok && pack.Resources != nil {
+			present := make(map[string]bool, len(pack.Resources))
+			for _, row := range pack.Resources {
+				present[row.ID] = true
+			}
+			// An initial pack may supplement the embedded catalog. Its
+			// numbered declarations can't disappear when omitted.
+			for _, row := range seed {
+				if row.Number > 0 && !present[row.ID] {
+					pack.Resources = append(pack.Resources, row)
+				}
+			}
 			return pack.Resources
 		}
 	}
-	return toolbox.Seed()
+	return seed
 }
 
 // agentUp: the agent has a process that can take mail (anything but stopped, exited, error).

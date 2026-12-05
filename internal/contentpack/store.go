@@ -127,13 +127,13 @@ func (s *Store) Apply(raw []byte) error {
 	if pack.Revision <= s.current.Revision {
 		return errors.New("content pack revision is not newer")
 	}
-	numbers := make(map[string]int, len(pack.Resources))
+	byID := make(map[string]toolbox.Resource, len(pack.Resources))
 	for _, resource := range pack.Resources {
-		numbers[resource.ID] = resource.Number
+		byID[resource.ID] = resource
 	}
 	for _, resource := range s.current.Resources {
-		if resource.Number > 0 && numbers[resource.ID] != resource.Number {
-			return fmt.Errorf("content pack removed or changed permanent resource number %d", resource.Number)
+		if resource.Number > 0 && !resource.KeepsNumber(byID[resource.ID]) {
+			return fmt.Errorf("content pack removed or changed permanent resource number %s", resource.NumberAlias())
 		}
 	}
 	if err := config.WriteFileAtomic(s.path, raw, 0o600); err != nil {

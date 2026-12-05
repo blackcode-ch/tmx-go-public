@@ -8,6 +8,67 @@ import (
 	"testing"
 )
 
+func TestResourceChildNumbersArePermanentAliases(t *testing.T) {
+	parent := Resource{ID: "memories", Number: 31, Name: "Memories", Kind: KindStorage,
+		Summary: "Fleet memories", Identity: Identity{Who: "fleet"}, Rule: Rule{Text: "Read only."}, State: StateWorks}
+	one := parent
+	one.ID, one.Parent, one.SubNumber = "memory-one", parent.ID, 1
+	ten := one
+	ten.ID, ten.SubNumber = "memory-ten", 10
+	base := []Resource{parent, one, ten}
+	if err := ValidateList(base); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range base {
+		got, ok := Find(base, r.NumberAlias())
+		if !ok || got.ID != r.ID {
+			t.Fatalf("alias %q resolved to %+v", r.NumberAlias(), got)
+		}
+	}
+	for _, change := range []func(*Resource){
+		func(r *Resource) { r.Number = 30 },
+		func(r *Resource) { r.Parent = one.ID },
+		func(r *Resource) { r.Parent = "" },
+		func(r *Resource) { r.SubNumber = 1 },
+	} {
+		broken := ten
+		change(&broken)
+		if err := ValidateList([]Resource{parent, one, broken}); err == nil {
+			t.Fatalf("accepted invalid child: %+v", broken)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "catalog.json")
+	catalog, err := OpenCatalog(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, patch := range []string{`{"sub_number":2}`, `{"parent":"memory-ten"}`} {
+		if _, err := catalog.PatchWithBase("31.1", json.RawMessage(patch), base); !errors.Is(err, ErrInvalidPatch) {
+			t.Fatalf("accepted number hierarchy change %s: %v", patch, err)
+		}
+	}
+	if _, err := catalog.PatchWithBase("31.1", json.RawMessage(`{"summary":"Changed by alias."}`), base); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := OpenCatalog(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := Find(reloaded.EffectiveWithBase(base), "31.1")
+	if !ok || got.Parent != parent.ID || got.SubNumber != 1 || got.Summary != "Changed by alias." {
+		t.Fatalf("wrong resolved child after restart: %+v", got)
+	}
+	overlay := reloaded.Page("").Rows[0]
+	overlay.Revision++
+	overlay.Resource.Parent = ten.ID
+	if err := reloaded.Merge([]Overlay{overlay}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := Find(reloaded.EffectiveWithBase(base), "31.1"); got.Parent != parent.ID {
+		t.Fatal("peer overlay changed the visible numbered child's parent")
+	}
+}
+
 func TestResourceOverlayConcurrentEditsConverge(t *testing.T) {
 	before, err := json.Marshal(Seed())
 	if err != nil {

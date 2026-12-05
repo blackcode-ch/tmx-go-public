@@ -23,7 +23,7 @@ type resourcesArgs struct {
 }
 
 type resourceArgs struct {
-	ID string `json:"id" jsonschema:"catalog number as a string (e.g. 5) or resource ID (e.g. agent-phone)"`
+	ID string `json:"id" jsonschema:"catalog number as a string (e.g. 5 or 31.1) or resource ID (e.g. agent-phone)"`
 }
 
 type resourceSetArgs struct {
@@ -36,9 +36,9 @@ func (t *Tools) registerToolbox(s *sdk.Server) {
 		"tools (Companion, computer use), accounts, devices and storage, with its state and who holds it. The same list the owner sees on the Resources page. " +
 		"Look here before you ask how to reach something. Read only; resource shows one in full."}, t.resources)
 	sdk.AddTool(s, &sdk.Tool{Name: "resource", Description: "One resource in full: what it is for, who holds it, each action with its route (a tool to call, " +
-		"the holder to mail, or none yet), the rule for using it, its state and health. Never a number, an address or a key."}, t.resource)
+		"the holder to mail, or none yet), the rule for using it, its state and health. Never a phone number, an address or a key."}, t.resource)
 	sdk.AddTool(s, &sdk.Tool{Name: "resource_set", Description: "Correct an existing declared Resources record by its permanent catalog number or ID. Owner, head or project lead only. " +
-		"Provide changed fields; other fields stay as they are. Nodes synchronize declared records, never numbers, addresses, tokens or live measurements."}, t.resourceSet)
+		"Provide changed fields; other fields stay as they are. Nodes synchronize declared records, never phone numbers, addresses, tokens or live measurements."}, t.resourceSet)
 }
 
 func (t *Tools) resourceSet(ctx context.Context, _ *sdk.CallToolRequest, in resourceSetArgs) (*sdk.CallToolResult, any, error) {
@@ -133,8 +133,8 @@ func formatResources(l toolbox.List) string {
 			fmt.Fprintf(&b, "\n%s\n", strings.ToUpper(kind))
 		}
 		b.WriteString("- ")
-		if r.Number > 0 {
-			fmt.Fprintf(&b, "%d ", r.Number)
+		if number := r.NumberAlias(); number != "" {
+			fmt.Fprintf(&b, "%s ", number)
 		}
 		fmt.Fprintf(&b, "%s | %s | %s | %s", r.ID, r.Name, stateLine(r), holderLine(r))
 		if r.Meter != nil {
@@ -166,8 +166,8 @@ func formatResource(r toolbox.Resource) string {
 			fmt.Fprintf(&b, "%s: %s\n", label, v)
 		}
 	}
-	if r.Number > 0 {
-		fmt.Fprintf(&b, "%d ", r.Number)
+	if number := r.NumberAlias(); number != "" {
+		fmt.Fprintf(&b, "%s ", number)
 	}
 	fmt.Fprintf(&b, "%s (%s, %s)\n", r.Name, r.ID, r.Kind)
 	line("What it is for", r.Summary)

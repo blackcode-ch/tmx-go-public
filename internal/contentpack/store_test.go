@@ -41,7 +41,9 @@ func TestContentPackActivationAndRestore(t *testing.T) {
 		Number: 5, ID: "voice", Name: "Voice", Kind: "tool", Summary: "Voice relay",
 		Identity: toolbox.Identity{Who: "none"}, State: "partly", Rule: toolbox.Rule{Text: "Keep current permissions."},
 	}
-	pack := Payload{Schema: 1, Revision: 1, Resources: []toolbox.Resource{row}}
+	child := row
+	child.ID, child.Parent, child.SubNumber = "voice-detail", row.ID, 1
+	pack := Payload{Schema: 1, Revision: 1, Resources: []toolbox.Resource{row, child}}
 	first := signed(t, key, pack)
 	if err := store.Apply(first); err != nil {
 		t.Fatal(err)
@@ -69,6 +71,16 @@ func TestContentPackActivationAndRestore(t *testing.T) {
 	if err := store.Apply(signed(t, key, pack)); err == nil {
 		t.Fatal("changed a permanent number")
 	}
+	pack.Resources[0] = row
+	pack.Resources[1].SubNumber = 10
+	if err := store.Apply(signed(t, key, pack)); err == nil {
+		t.Fatal("changed a permanent sub-number")
+	}
+	pack.Resources[1] = child
+	pack.Resources[1].ID = "another-detail"
+	if err := store.Apply(signed(t, key, pack)); err == nil {
+		t.Fatal("reused a permanent sub-number")
+	}
 	reopened, err := Open(path, pub, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -76,5 +88,8 @@ func TestContentPackActivationAndRestore(t *testing.T) {
 	current, ok := reopened.Current()
 	if !ok || current.Revision != 2 || current.Resources[0].Number != 5 {
 		t.Fatalf("restored wrong content: %+v", current)
+	}
+	if got, ok := toolbox.Find(current.Resources, "5.1"); !ok || got.ID != child.ID {
+		t.Fatalf("restored wrong numbered child: %+v", got)
 	}
 }

@@ -65,11 +65,12 @@ const (
 
 // Resource is one line of the Resources section.
 type Resource struct {
-	ID      string `json:"id"`               // short and fixed, e.g. agent-phone
-	Number  int    `json:"number,omitempty"` // permanent short number from the fleet seed
-	Name    string `json:"name"`             // what a human reads
-	Kind    string `json:"kind"`
-	Summary string `json:"summary"` // one sentence: what it is for
+	ID        string `json:"id"`                   // short and fixed, e.g. agent-phone
+	Number    int    `json:"number,omitempty"`     // permanent short number from the fleet seed
+	SubNumber int    `json:"sub_number,omitempty"` // numbered child within Number
+	Name      string `json:"name"`                 // what a human reads
+	Kind      string `json:"kind"`
+	Summary   string `json:"summary"` // one sentence: what it is for
 	// Identity: whose face it shows to the world. A label, never the number or address.
 	Identity Identity `json:"identity"`
 	// Machine it lives on; Holder is the agent or shell that runs it (name@machine), empty

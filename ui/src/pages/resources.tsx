@@ -25,6 +25,8 @@ import {
   holderFull,
   holderShort,
   identityText,
+  nestNumberedResources,
+  resourceNumber,
   routeText,
   secretText,
   statusOf,
@@ -70,10 +72,16 @@ export function ResourcesPage({ id }: { id?: string }) {
 
   const all = useMemo(() => data?.resources ?? [], [data]);
   const counts = useMemo(() => countResources(all), [all]);
-  const groups = useMemo(() => groupResources(filterResources(all, query)), [all, query]);
+  const tree = useMemo(() => nestNumberedResources(filterResources(all, query)), [all, query]);
+  const groups = useMemo(() => groupResources(tree.roots), [tree]);
   const byId = useMemo(() => new Map(all.map((r) => [r.id, r])), [all]);
   const open = findResource(all, id)?.id;
   const toggle = (rid: string) => navigate(paths.resources(open === rid ? undefined : rid), { replace: true });
+  const line = (r: Resource, children?: React.ReactNode, nested?: boolean) => (
+    <ResourceLine key={r.id} r={r} open={open === r.id} onToggle={() => toggle(r.id)} parent={r.parent ? byId.get(r.parent) : undefined} now={now} nested={nested}>
+      {children}
+    </ResourceLine>
+  );
 
   return (
     <>
@@ -132,11 +140,16 @@ export function ResourcesPage({ id }: { id?: string }) {
             ) : (
               <div className="space-y-7">
                 {groups.map((g) => (
-                  <Section key={g.kind} title={g.label} right={<span className="tabular text-2xs text-muted-foreground">{g.resources.length}</span>}>
+                  <Section key={g.kind} title={g.label} right={<span className="tabular text-2xs text-muted-foreground">{g.resources.reduce((n, r) => n + 1 + (tree.children.get(r.id)?.length ?? 0), 0)}</span>}>
                     <ul className="divide-y rounded-xl border bg-card">
-                      {g.resources.map((r) => (
-                        <ResourceLine key={r.id} r={r} open={open === r.id} onToggle={() => toggle(r.id)} parent={r.parent ? byId.get(r.parent) : undefined} now={now} />
-                      ))}
+                      {g.resources.map((r) => {
+                        const children = tree.children.get(r.id);
+                        return line(r, children && (
+                          <ul aria-label={`${r.name} entries`} className="ml-5 divide-y border-t border-l bg-muted/15 sm:ml-9">
+                            {children.map((child) => line(child, undefined, true))}
+                          </ul>
+                        ));
+                      })}
                     </ul>
                   </Section>
                 ))}
@@ -154,10 +167,13 @@ export function ResourcesPage({ id }: { id?: string }) {
   );
 }
 
-function ResourceLine({ r, open, onToggle, parent, now }: { r: Resource; open: boolean; onToggle: () => void; parent?: Resource; now: number }) {
+function ResourceLine({ r, open, onToggle, parent, now, nested, children }: {
+  r: Resource; open: boolean; onToggle: () => void; parent?: Resource; now: number; nested?: boolean; children?: React.ReactNode;
+}) {
   const status = statusOf(r);
   const holder = holderShort(r);
   const panel = `resource-${r.id}`;
+  const number = resourceNumber(r);
   return (
     <li data-resource={r.id}>
       <button
@@ -171,7 +187,7 @@ function ResourceLine({ r, open, onToggle, parent, now }: { r: Resource; open: b
         <span className="min-w-0 flex-1">
           <span className="flex flex-wrap items-start gap-x-2 gap-y-1">
             <span className="min-w-0 flex-1 basis-48 text-sm font-medium break-words">
-              {r.number !== undefined && <span className="mr-2 tabular-nums">{r.number}.</span>}
+              {number && <span className="mr-2 tabular-nums">{number}{!r.sub_number && "."}</span>}
               {r.name}
             </span>
             <span className={cn("inline-flex h-5 shrink-0 items-center rounded-[5px] border px-1.5 text-2xs font-medium", TONE[status.tone])}>{status.word}</span>
@@ -185,6 +201,11 @@ function ResourceLine({ r, open, onToggle, parent, now }: { r: Resource; open: b
           )}
         </span>
       </button>
+      {r.sub_number && !nested && parent && !open && (
+        <p className="px-4 pb-3 pl-10 text-xs text-muted-foreground">
+          Part of <a className="text-brand hover:underline" href={href(paths.resources(parent.id))}>{resourceNumber(parent)} {parent.name}</a>
+        </p>
+      )}
       {open && (
         <div id={panel} className="space-y-3 border-t bg-muted/20 px-4 py-4 pl-10 text-sm">
           <p className="break-words">{r.summary}</p>
@@ -225,9 +246,9 @@ function ResourceLine({ r, open, onToggle, parent, now }: { r: Resource; open: b
             )}
             {r.maintainer && <Row label="Ask when broken">{r.maintainer}</Row>}
             {r.parent && (
-              <Row label="Depends on">
+              <Row label={r.sub_number ? "Part of" : "Depends on"}>
                 <a className="text-brand hover:underline" href={href(paths.resources(r.parent))}>
-                  {parent?.name ?? r.parent}
+                  {parent && r.sub_number ? `${resourceNumber(parent)} ${parent.name}` : (parent?.name ?? r.parent)}
                 </a>
               </Row>
             )}
@@ -248,6 +269,7 @@ function ResourceLine({ r, open, onToggle, parent, now }: { r: Resource; open: b
           <p className="tabular text-2xs break-all text-subtle-foreground">{r.id}</p>
         </div>
       )}
+      {children}
     </li>
   );
 }

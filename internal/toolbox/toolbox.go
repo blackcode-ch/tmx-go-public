@@ -130,8 +130,10 @@ func Validate(r Resource) error {
 	switch {
 	case !idRe.MatchString(r.ID):
 		return bad("the id must be 2-27 lowercase letters, digits and dashes")
-	case r.Number < 0:
+	case r.Number < 0 || r.SubNumber < 0:
 		return bad("the catalog number must be positive when assigned")
+	case r.SubNumber > 0 && (r.Number == 0 || r.Parent == ""):
+		return bad("a catalog sub-number requires a numbered parent")
 	case strings.TrimSpace(r.Name) == "":
 		return bad("no name")
 	case !oneOf(r.Kind, Kinds...):
@@ -173,32 +175,35 @@ func Validate(r Resource) error {
 
 // ValidateList checks every record, unique IDs and numbers, and that each parent exists.
 func ValidateList(list []Resource) error {
-	ids := map[string]bool{}
-	numbers := map[int]string{}
+	ids := map[string]Resource{}
+	numbers := map[string]string{}
 	for _, r := range list {
 		if err := Validate(r); err != nil {
 			return err
 		}
-		if ids[r.ID] {
+		if _, ok := ids[r.ID]; ok {
 			return fmt.Errorf("resource %q: listed twice", r.ID)
 		}
-		ids[r.ID] = true
-		if r.Number > 0 {
-			if other := numbers[r.Number]; other != "" {
-				return fmt.Errorf("resources %q and %q share catalog number %d", other, r.ID, r.Number)
+		ids[r.ID] = r
+		if alias := r.NumberAlias(); alias != "" {
+			if other := numbers[alias]; other != "" {
+				return fmt.Errorf("resources %q and %q share catalog number %s", other, r.ID, alias)
 			}
-			numbers[r.Number] = r.ID
+			numbers[alias] = r.ID
 		}
 	}
-	for number, id := range numbers {
-		alias := strconv.Itoa(number)
-		if id != alias && ids[alias] {
+	for alias, id := range numbers {
+		if _, ok := ids[alias]; id != alias && ok {
 			return fmt.Errorf("resource %q conflicts with the number of resource %q", alias, id)
 		}
 	}
 	for _, r := range list {
-		if r.Parent != "" && !ids[r.Parent] {
+		parent, ok := ids[r.Parent]
+		if r.Parent != "" && !ok {
 			return fmt.Errorf("resource %q: its parent %q is not in the list", r.ID, r.Parent)
+		}
+		if r.SubNumber > 0 && (parent.SubNumber != 0 || parent.Number != r.Number) {
+			return fmt.Errorf("resource %q: catalog number %s requires a direct parent numbered %d", r.ID, r.NumberAlias(), r.Number)
 		}
 	}
 	return nil
@@ -252,12 +257,30 @@ func Filter(list []Resource, kind, state string) []Resource {
 	return out
 }
 
-// Find looks up a catalog ID or its canonical decimal number.
+// NumberAlias is the canonical display and lookup token for the catalog number.
+// A child is a pair of integers: 31.1 and 31.10 are different aliases.
+func (r Resource) NumberAlias() string {
+	if r.Number <= 0 {
+		return ""
+	}
+	alias := strconv.Itoa(r.Number)
+	if r.SubNumber > 0 {
+		alias += "." + strconv.Itoa(r.SubNumber)
+	}
+	return alias
+}
+
+// KeepsNumber reports whether a new declaration preserves the existing
+// permanent number and its direct parent, if it is a numbered child.
+func (r Resource) KeepsNumber(next Resource) bool {
+	return r.Number == next.Number && r.SubNumber == next.SubNumber && (r.SubNumber == 0 || r.Parent == next.Parent)
+}
+
+// Find looks up a catalog ID or its canonical catalog number.
 func Find(list []Resource, id string) (Resource, bool) {
-	number, err := strconv.Atoi(id)
-	if err == nil && number > 0 && strconv.Itoa(number) == id {
+	if id != "" {
 		for _, r := range list {
-			if r.Number == number {
+			if r.NumberAlias() == id {
 				return r, true
 			}
 		}

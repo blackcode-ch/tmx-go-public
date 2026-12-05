@@ -39,11 +39,15 @@ func TestResourceSetRequiresLocalManager(t *testing.T) {
 
 func TestResourceToolsUsePermanentNumber(t *testing.T) {
 	seed := toolboxtest.Install(t)
+	var child toolbox.Resource
 	for i := range seed {
 		if seed[i].ID == "ai-accounts" {
 			seed[i].Number = 5
+			child = seed[i]
+			child.ID, child.Parent, child.SubNumber = "ai-accounts-detail", seed[i].ID, 1
 		}
 	}
+	seed = append(seed, child)
 	data, err := json.Marshal(seed)
 	if err != nil {
 		t.Fatal(err)
@@ -53,7 +57,8 @@ func TestResourceToolsUsePermanentNumber(t *testing.T) {
 	}
 	d := apitest.New(t)
 	head := session(t, d, "head")
-	if out := mustOK(t, head, "resources", nil); !strings.Contains(out, "- 5 ai-accounts |") {
+	if out := mustOK(t, head, "resources", nil); !strings.Contains(out, "- 5 ai-accounts |") ||
+		!strings.Contains(out, "- 5.1 ai-accounts-detail |") {
 		t.Fatalf("number missing from list: %s", out)
 	}
 	if out := mustOK(t, head, "resource", map[string]any{"id": "5"}); !strings.Contains(out, " (ai-accounts, account)") {
@@ -63,6 +68,10 @@ func TestResourceToolsUsePermanentNumber(t *testing.T) {
 	edit := map[string]any{"id": "5", "patch": map[string]any{"summary": summary}}
 	if out := mustOK(t, head, "resource_set", edit); !strings.HasPrefix(out, "5 ") || !strings.Contains(out, summary) {
 		t.Fatalf("could not edit resource 5: %s", out)
+	}
+	if out := mustOK(t, head, "resource", map[string]any{"id": "5.1"}); !strings.HasPrefix(out, "5.1 ") ||
+		!strings.Contains(out, " (ai-accounts-detail, account)") {
+		t.Fatalf("could not read resource 5.1: %s", out)
 	}
 }
 
