@@ -55,6 +55,18 @@ func (s *Server) fileTurn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c, _ := caller(r)
+	if r.URL.Query().Get("compact") == "1" {
+		t, matches, err := s.f.FileTurnCompact(c, req.Title)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, struct {
+			Thread      map[string]string `json:"thread"`
+			NearMatches []string          `json:"near_matches,omitempty"`
+		}{Thread: map[string]string{"id": t.ID, "title": t.Title}, NearMatches: matches})
+		return
+	}
 	t, topics, err := s.f.FileTurn(c, req.Title)
 	if err != nil {
 		writeErr(w, err)

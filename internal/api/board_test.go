@@ -1,11 +1,49 @@
 package api_test
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/blackcode-ch/tmx-go/internal/api/apitest"
 	"github.com/blackcode-ch/tmx-go/internal/model"
 )
+
+func TestCompactBoardFileKeepsLegacyResponseOptIn(t *testing.T) {
+	d := apitest.New(t)
+	owner := client{t: t, base: d.URL, token: d.OwnerToken}
+	head := client{t: t, base: d.URL, token: d.AgentToken(t, "head")}
+	for _, title := range []string{"Ledger review", "Marketing"} {
+		if status := owner.do("POST", "/api/threads", map[string]string{"title": title}, nil); status != 201 {
+			t.Fatalf("create %q: %d", title, status)
+		}
+	}
+	req := map[string]string{"title": "Ledger"}
+	var compact map[string]json.RawMessage
+	if status := head.do("POST", "/api/board/file?compact=1", req, &compact); status != 200 {
+		t.Fatalf("compact file: %d", status)
+	}
+	if compact["topics"] != nil || string(compact["near_matches"]) != `["Ledger review"]` {
+		t.Fatalf("compact response: %v", compact)
+	}
+	var legacy struct {
+		Thread model.Thread `json:"thread"`
+		Topics []string     `json:"topics"`
+	}
+	if status := head.do("POST", "/api/board/file", req, &legacy); status != 200 ||
+		len(legacy.Topics) != 4 || legacy.Thread.Title != "Ledger" || legacy.Thread.Kind != model.ThreadTopic {
+		t.Fatalf("legacy callers still receive the topic list and complete thread: %d, %+v", status, legacy)
+	}
+	var receipt struct {
+		Thread struct {
+			ID    string `json:"id"`
+			Title string `json:"title"`
+		} `json:"thread"`
+	}
+	if err := json.Unmarshal(compact["thread"], &receipt.Thread); err != nil ||
+		receipt.Thread.ID != legacy.Thread.ID || receipt.Thread.Title != legacy.Thread.Title {
+		t.Fatalf("filing differs on the compact path: %+v, %+v, %v", receipt.Thread, legacy.Thread, err)
+	}
+}
 
 func TestBoardRoutes(t *testing.T) {
 	d := apitest.New(t)

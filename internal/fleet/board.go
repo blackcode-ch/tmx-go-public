@@ -620,6 +620,16 @@ func (f *Fleet) MoveCard(card int64, threadID string) error {
 // FileTurn is the head's thread_set: it files its current turn under the thread titled
 // `title` (a project's name or slug, an existing topic, or a new topic).
 func (f *Fleet) FileTurn(c Caller, title string) (model.Thread, []string, error) {
+	return f.fileTurn(c, title, false)
+}
+
+// FileTurnCompact files the same turn and returns only nearby live titles that
+// help distinguish a new topic or an ambiguous existing selection.
+func (f *Fleet) FileTurnCompact(c Caller, title string) (model.Thread, []string, error) {
+	return f.fileTurn(c, title, true)
+}
+
+func (f *Fleet) fileTurn(c Caller, title string, compact bool) (model.Thread, []string, error) {
 	title, err := cleanTitle(title)
 	if err != nil {
 		return model.Thread{}, nil, err
@@ -653,26 +663,53 @@ func (f *Fleet) FileTurn(c Caller, title string) (model.Thread, []string, error)
 	f.moveTurnLocked(r, from, 0, t.ID)
 	r.thread, r.turnExplicit = t.ID, true
 	var titles []string
+	var matches []topicSuggestion
+	var query, slug string
+	if compact {
+		if ok {
+			slug = Slugify(title)
+		} else {
+			query = normalizedTopic(title)
+		}
+	}
 	if all, err := f.st.ListThreads(); err == nil {
 		for _, o := range all {
 			if o.Archived {
 				continue
 			}
-			if p, ok := f.projects[o.ProjectID]; ok && o.Kind == model.ThreadProject {
+			alias := false
+			if p, exists := f.projects[o.ProjectID]; exists && o.Kind == model.ThreadProject {
 				if p.Status == model.ProjectArchived {
 					continue
 				}
 				o.Title = p.Name
+				alias = compact && ok && (p.Slug == slug || p.ID == title)
 			} else if o.Kind == model.ThreadProject {
 				continue
 			}
-			titles = append(titles, o.Title)
+			if !compact {
+				titles = append(titles, o.Title)
+				continue
+			}
+			if o.ID == t.ID {
+				continue
+			}
+			if ok {
+				if alias || strings.EqualFold(o.Title, title) {
+					matches = append(matches, topicSuggestion{title: fmt.Sprintf("%s (%s)", peertext.Inline(o.Title, 80), o.ID)})
+				}
+			} else if score := topicSimilarity(query, normalizedTopic(o.Title)); score >= 0 {
+				matches = append(matches, topicSuggestion{title: o.Title, score: score})
+			}
 		}
 	}
 	if t.Kind == model.ThreadProject {
 		if p, ok := f.projects[t.ProjectID]; ok {
 			t.Title = p.Name
 		}
+	}
+	if compact {
+		titles = shortlistTopics(matches)
 	}
 	return t, titles, nil
 }

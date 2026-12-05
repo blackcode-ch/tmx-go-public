@@ -565,13 +565,23 @@ func (t *Tools) askOwner(ctx context.Context, _ *sdk.CallToolRequest, in askArgs
 
 func (t *Tools) threadSet(ctx context.Context, _ *sdk.CallToolRequest, in threadArgs) (*sdk.CallToolResult, any, error) {
 	var out struct {
-		Thread model.Thread `json:"thread"`
-		Topics []string     `json:"topics"`
+		Thread      model.Thread `json:"thread"`
+		NearMatches []string     `json:"near_matches"`
 	}
-	if err := t.c.Post(ctx, "/api/board/file", map[string]string{"title": in.Topic}, &out); err != nil {
+	if err := t.c.Post(ctx, "/api/board/file?compact=1", map[string]string{"title": in.Topic}, &out); err != nil {
 		return nil, nil, err
 	}
-	return text(fmt.Sprintf("This turn is filed under %q. Topics on the board: %s.", out.Thread.Title, strings.Join(out.Topics, ", "))), nil, nil
+	receipt := "Filed under " + peertext.Inline(out.Thread.Title, 0)
+	var similar []string
+	for _, title := range out.NearMatches[:min(fleet.MaxTopicSuggestions, len(out.NearMatches))] {
+		if title = peertext.Field(title); title != "" {
+			similar = append(similar, title)
+		}
+	}
+	if len(similar) != 0 {
+		receipt += "\nSimilar topics include " + strings.Join(similar, ", ")
+	}
+	return text(receipt), nil, nil
 }
 
 type threadInfo struct {

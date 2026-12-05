@@ -246,6 +246,57 @@ func TestRunNeedsEnv(t *testing.T) {
 	}
 }
 
+func TestThreadSetReturnsOnlyTheFilingAndNearbyChoices(t *testing.T) {
+	d := apitest.New(t)
+	head := session(t, d, "head")
+	for _, title := range []string{"Release candidate Mobile", "Release candidate Desktop", "Release candidate Windows",
+		"Release candidate Server", "Payroll", "Board archive"} {
+		if _, err := d.Fleet.CreateThread(title, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	args := map[string]any{"topic": "release candidate Windows"}
+	if out := mustOK(t, head, "thread_set", args); out != "Filed under Release candidate Windows" {
+		t.Fatalf("existing topic returned additional data: %q", out)
+	}
+	args["topic"] = "Release candidate"
+	out := mustOK(t, head, "thread_set", args)
+	line, nearby, ok := strings.Cut(out, "\nSimilar topics include ")
+	if !ok || line != "Filed under Release candidate" || len(strings.Split(nearby, ", ")) != 3 ||
+		strings.Contains(nearby, "Payroll") || strings.Contains(nearby, "General") ||
+		strings.Count(nearby, "Release candidate ") != 3 {
+		t.Fatalf("new topic suggestions: %q", out)
+	}
+	if out := mustOK(t, head, "thread_set", args); out != "Filed under Release candidate" {
+		t.Fatalf("new topic was not created, or repeated filing echoed alternatives: %q", out)
+	}
+	args["topic"] = "Relase candidate"
+	if out := mustOK(t, head, "thread_set", args); out != "Filed under Relase candidate\nSimilar topics include Release candidate" {
+		t.Fatalf("nearby typo was not distinguished from unrelated titles: %q", out)
+	}
+	archived := true
+	first, err := d.Fleet.CreateThread("Incident", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Fleet.UpdateThread(fleet.OwnerCaller, first.ID, fleet.ThreadPatch{Archived: &archived}); err != nil {
+		t.Fatal(err)
+	}
+	second, err := d.Fleet.CreateThread("Incident", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	archived = false
+	if _, err := d.Fleet.UpdateThread(fleet.OwnerCaller, first.ID, fleet.ThreadPatch{Archived: &archived}); err != nil {
+		t.Fatal(err)
+	}
+	out = mustOK(t, head, "thread_set", map[string]any{"topic": "incident"})
+	if out != "Filed under Incident\nSimilar topics include Incident ("+first.ID+")" &&
+		out != "Filed under Incident\nSimilar topics include Incident ("+second.ID+")" {
+		t.Fatalf("ambiguous topic did not report just its alternative: %q", out)
+	}
+}
+
 // The head lists and arranges the board's topics; other agents cannot.
 func TestHeadArrangesTopics(t *testing.T) {
 	d := apitest.New(t)
