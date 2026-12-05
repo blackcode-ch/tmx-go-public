@@ -1,20 +1,63 @@
 package api
 
 import (
+	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 
 	"github.com/blackcode-ch/tmx-go/internal/model"
+	"github.com/blackcode-ch/tmx-go/internal/peers"
 	"github.com/blackcode-ch/tmx-go/internal/toolbox"
 )
 
 // The Resources section (docs/RESOURCES.md; package toolbox, because /api/resources is the
-// machine load): one list of everything the agents can reach. Read only. The owner and
+// machine load): one list of everything the agents can reach. The owner and
 // every agent get the same view (the owner, 17 Nov: full agentic access); a record never holds
 // a number, an address or a key, so there is nothing to hide from either.
 func (s *Server) toolboxRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/toolbox", s.toolboxReaders(s.listToolbox))
 	mux.HandleFunc("GET /api/toolbox/{id}", s.toolboxReaders(s.getToolbox))
+	mux.HandleFunc("PATCH /api/toolbox/{id}", s.managers(s.setToolbox))
+}
+
+func (s *Server) setToolbox(w http.ResponseWriter, r *http.Request) {
+	if c, _ := caller(r); !s.f.IsManager(c) {
+		writeError(w, http.StatusForbidden, "only the owner, the head or a project's lead can edit resources")
+		return
+	}
+	if s.catalog == nil {
+		writeError(w, http.StatusServiceUnavailable, "the editable resources catalog is unavailable")
+		return
+	}
+	var patch json.RawMessage
+	if !decode(w, r, &patch) {
+		return
+	}
+	resource, err := s.catalog.Patch(r.PathValue("id"), patch)
+	if errors.Is(err, toolbox.ErrInvalidPatch) {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err != nil {
+		s.log.Error("save resources overlay", "err", err)
+		writeError(w, http.StatusInternalServerError, "could not save the resources catalog")
+		return
+	}
+	writeJSON(w, http.StatusOK, resource)
+}
+
+func (s *Server) peerToolbox(w http.ResponseWriter, r *http.Request) {
+	from := strings.ToLower(strings.TrimSpace(r.Header.Get(peers.HeaderOnBehalf)))
+	if peerOf(r).name == "" || (from != "" && from != "daemon") {
+		writeError(w, http.StatusForbidden, "resources sync is for authenticated peer daemons")
+		return
+	}
+	if s.catalog == nil {
+		writeError(w, http.StatusServiceUnavailable, "the editable resources catalog is unavailable")
+		return
+	}
+	writeJSON(w, http.StatusOK, s.catalog.Page(r.URL.Query().Get("after")))
 }
 
 // toolboxReaders: the owner, this node's agents and the fleet's other machines.
@@ -53,7 +96,11 @@ func (s *Server) getToolbox(w http.ResponseWriter, r *http.Request) {
 // reading.
 func (s *Server) toolboxList(r *http.Request) ([]toolbox.Resource, toolbox.Live) {
 	live := s.toolboxLive(r)
-	list := toolbox.Apply(toolbox.Seed(), live)
+	declared := toolbox.Seed()
+	if s.catalog != nil {
+		declared = s.catalog.Effective()
+	}
+	list := toolbox.Apply(declared, live)
 	toolbox.Sort(list)
 	return list, live
 }

@@ -30,7 +30,7 @@ import (
 // their own dedicated handlers.
 
 // peerProtocolPaths are the Python-wire-shaped routes: their own handlers, Python's reply shape.
-var peerProtocolPaths = map[string]bool{"/api/sessions": true, "/api/messages/incoming": true, "/api/peers/pair-token": true, "/api/gate/pin/record": true, "/api/peer/summarize-local": true, "/api/peer/dictate": true}
+var peerProtocolPaths = map[string]bool{"/api/sessions": true, "/api/messages/incoming": true, "/api/peers/pair-token": true, "/api/gate/pin/record": true, "/api/peer/summarize-local": true, "/api/peer/dictate": true, "/api/peer/toolbox/overlay": true}
 
 var wireIDRx = regexp.MustCompile(`^[0-9a-f]{12,32}$`)
 
@@ -69,6 +69,7 @@ func (s *Server) peerProtocolRoutes() http.Handler {
 	mux.HandleFunc("POST /api/gate/pin/record", s.peerPinAdopt) // ownerpin.go
 	mux.HandleFunc("POST /api/peer/dictate", s.peerDictate)
 	mux.HandleFunc("POST /api/peer/summarize-local", s.peerSummarizeLocal) // summaries.go
+	mux.HandleFunc("GET /api/peer/toolbox/overlay", s.peerToolbox)
 	return mux
 }
 
@@ -200,6 +201,7 @@ func (s *Server) peerSessions(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	roster.ToolboxSync = s.catalog != nil && peerOf(r).name != ""
 	writeJSON(w, http.StatusOK, roster)
 }
 

@@ -11,12 +11,14 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
 	"github.com/blackcode-ch/tmx-go/internal/config"
 	"github.com/blackcode-ch/tmx-go/internal/fleet"
 	"github.com/blackcode-ch/tmx-go/internal/model"
+	"github.com/blackcode-ch/tmx-go/internal/toolbox"
 )
 
 // Timings (Python: sessions 2.5 s, mail 8 s, pair 10 s).
@@ -143,8 +145,9 @@ type Client struct {
 	http    *http.Client
 	log     *slog.Logger
 
-	mu     sync.Mutex
-	status map[string]Status
+	mu      sync.Mutex
+	status  map[string]Status
+	catalog atomic.Pointer[toolbox.Catalog]
 
 	stateMu    sync.Mutex
 	fleetState FleetState // fleetstate.go: the last state block read from a Python peer
@@ -343,17 +346,22 @@ func (c *Client) PollAll(ctx context.Context) {
 
 func (c *Client) poll(ctx context.Context, peer config.Peer) {
 	var res struct {
-		Supervisor json.RawMessage `json:"supervisor"`
-		Host       string          `json:"host"`
-		Commit     string          `json:"commit"`
-		Version    string          `json:"version"`
-		Daemon     string          `json:"daemon"`
-		System     json.RawMessage `json:"system"`
-		Sessions   []Session       `json:"sessions"`
+		Supervisor  json.RawMessage `json:"supervisor"`
+		Host        string          `json:"host"`
+		Commit      string          `json:"commit"`
+		Version     string          `json:"version"`
+		Daemon      string          `json:"daemon"`
+		System      json.RawMessage `json:"system"`
+		Sessions    []Session       `json:"sessions"`
+		ToolboxSync bool            `json:"toolbox_sync"`
 	}
+	generation := c.tokens.CredentialGeneration(peer.Name)
 	_, err := c.do(ctx, peer, http.MethodGet, "/api/sessions", nil, &res, sessionTimeout)
 	if err == nil && !strings.EqualFold(res.Host, peer.Name) {
 		err = fmt.Errorf("answered as %q, not %q", clean(res.Host, 40), peer.Name)
+	}
+	if err == nil && res.ToolboxSync {
+		defer c.pollToolbox(ctx, peer, generation)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()

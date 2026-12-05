@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -37,6 +38,7 @@ import (
 	"github.com/blackcode-ch/tmx-go/internal/slots"
 	"github.com/blackcode-ch/tmx-go/internal/summarize"
 	"github.com/blackcode-ch/tmx-go/internal/tailscale"
+	"github.com/blackcode-ch/tmx-go/internal/toolbox"
 	"github.com/blackcode-ch/tmx-go/internal/transcribe"
 	"github.com/blackcode-ch/tmx-go/internal/whatsapp"
 )
@@ -141,6 +143,7 @@ type Server struct {
 	accounts  *accounts.Service
 	claudeExt *claudeext.Service
 	peers     *peers.Client
+	catalog   *toolbox.Catalog
 	peerMux   http.Handler
 	pin       *ownerpin.Store // the owner PIN (ownerpin.go)
 
@@ -186,6 +189,15 @@ func New(o Options) *Server {
 	s.peerEditMu = &sync.Mutex{}
 	if s.f != nil {
 		s.peerEditMu = peers.MutationMutex(s.f.Paths().PeersFile())
+		catalog, err := toolbox.OpenCatalog(filepath.Join(s.f.Paths().Home, "resources-overlay.json"))
+		if err != nil {
+			s.log.Error("open resources catalog", "err", err)
+		} else {
+			s.catalog = catalog
+			if s.peers != nil {
+				s.peers.SetResourceCatalog(catalog)
+			}
+		}
 	}
 	s.hist = o.History
 	s.hw = o.Health

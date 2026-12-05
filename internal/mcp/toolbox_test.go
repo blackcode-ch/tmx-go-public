@@ -5,9 +5,36 @@ import (
 	"testing"
 
 	"github.com/blackcode-ch/tmx-go/internal/api/apitest"
+	"github.com/blackcode-ch/tmx-go/internal/fleet"
 	"github.com/blackcode-ch/tmx-go/internal/toolbox"
 	"github.com/blackcode-ch/tmx-go/internal/toolbox/toolboxtest"
 )
+
+func TestResourceSetRequiresLocalManager(t *testing.T) {
+	toolboxtest.Install(t)
+	d := apitest.New(t)
+	head := session(t, d, "head")
+	mustOK(t, head, "project_create", map[string]any{"name": "Resources Test"})
+	project, err := d.Fleet.Project("resources-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Fleet.LaunchAgent(fleet.OwnerCaller, fleet.LaunchRequest{Name: "reader", ProjectID: project.ID}); err != nil {
+		t.Fatal(err)
+	}
+	worker := session(t, d, "reader")
+	lead := session(t, d, "resources-test-lead")
+	input := map[string]any{"id": "ai-accounts", "patch": map[string]any{"summary": "Updated catalog wording."}}
+	if out, fail := call(t, worker, "resource_set", input); !fail {
+		t.Fatalf("worker edited the catalog: %s", out)
+	}
+	if out := mustOK(t, lead, "resource_set", input); !strings.Contains(out, "Updated catalog wording.") {
+		t.Fatalf("lead edit result: %s", out)
+	}
+	if out := mustOK(t, worker, "resource", map[string]any{"id": "ai-accounts"}); !strings.Contains(out, "Updated catalog wording.") {
+		t.Fatalf("worker did not see lead edit: %s", out)
+	}
+}
 
 // Every agent reads the Resources list and one record; nothing in an answer is a number, an
 // address or a key.

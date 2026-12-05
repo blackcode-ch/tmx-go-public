@@ -6,15 +6,87 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/blackcode-ch/tmx-go/internal/api/apitest"
 	"github.com/blackcode-ch/tmx-go/internal/config"
+	"github.com/blackcode-ch/tmx-go/internal/fleet"
 	"github.com/blackcode-ch/tmx-go/internal/peers"
 	"github.com/blackcode-ch/tmx-go/internal/toolbox"
 	"github.com/blackcode-ch/tmx-go/internal/toolbox/toolboxtest"
 )
+
+func TestToolboxWritesPropagateAcrossAuthenticatedFleet(t *testing.T) {
+	toolboxtest.Install(t)
+	type node struct {
+		daemon *apitest.Daemon
+		pc     *peers.Client
+		owner  client
+	}
+	makeNode := func(name string) node {
+		d := apitest.New(t, func(o *fleet.Options) { o.Machine = name })
+		pc := peers.New(config.Config{Profile: config.ProfileProduction, Machine: name}, config.Paths{Home: d.Home}, nil)
+		return node{daemon: d, pc: pc, owner: client{t: t, base: d.WithPeers(t, pc), token: d.OwnerToken}}
+	}
+	a, b, c := makeNode("atlas"), makeNode("bridge"), makeNode("cross")
+	ab, bc := peers.NewPairToken(), peers.NewPairToken()
+	a.pc.ReplacePeers([]config.Peer{{Name: "bridge", URL: b.owner.base}})
+	b.pc.ReplacePeers([]config.Peer{{Name: "atlas", URL: a.owner.base}, {Name: "cross", URL: c.owner.base}})
+	c.pc.ReplacePeers([]config.Peer{{Name: "bridge", URL: b.owner.base}})
+	for _, pair := range []struct {
+		node  node
+		peer  string
+		token string
+	}{{a, "bridge", ab}, {b, "atlas", ab}, {b, "cross", bc}, {c, "bridge", bc}} {
+		if _, err := pair.node.pc.Tokens().Store(pair.peer, pair.token, "test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	const path = "/api/toolbox/ai-accounts"
+	patch := map[string]string{"summary": "Catalog correction from Atlas."}
+	if code := a.owner.do("PATCH", path, patch, nil); code != http.StatusOK {
+		t.Fatalf("owner patch: %d", code)
+	}
+	if code := a.owner.do("PATCH", path, map[string]string{"summary": "Private info admin@example.com"}, nil); code != http.StatusBadRequest {
+		t.Fatalf("secret-bearing patch: %d", code)
+	}
+	if code := peerDo(t, a.owner.base, "PATCH", path, "bridge", ab, nil, patch, nil); code != http.StatusForbidden {
+		t.Fatalf("peer used local write route: %d", code)
+	}
+	const syncPath = "/api/peer/toolbox/overlay"
+	var overlay toolbox.OverlayPage
+	if code := peerDo(t, a.owner.base, "GET", syncPath, "bridge", peers.NewPairToken(), nil, nil, nil); code != http.StatusUnauthorized {
+		t.Fatalf("wrong pair token: %d", code)
+	}
+	if code := peerDo(t, a.owner.base, "GET", syncPath, "bridge", ab, map[string]string{peers.HeaderOnBehalf: "agent:head@bridge"}, nil, nil); code != http.StatusForbidden {
+		t.Fatalf("relayed overlay read: %d", code)
+	}
+	if code := peerDo(t, a.owner.base, "GET", syncPath, "bridge", ab, nil, nil, &overlay); code != http.StatusOK ||
+		len(overlay.Rows) != 1 || overlay.Rows[0].Resource.ID != "ai-accounts" {
+		t.Fatalf("peer received wrong overlay: %d %+v", code, overlay)
+	}
+	// Cross has no direct peer relationship with Atlas.
+	c.pc.PollAll(t.Context())
+	var r toolbox.Resource
+	if code := c.owner.do("GET", path, nil, &r); code != http.StatusOK || r.Summary == patch["summary"] {
+		t.Fatalf("updated row reached Cross before Bridge pulled it: %d %+v", code, r)
+	}
+	b.pc.PollAll(t.Context())
+	c.pc.PollAll(t.Context())
+	if code := c.owner.do("GET", path, nil, &r); code != http.StatusOK || r.Summary != patch["summary"] {
+		t.Fatalf("cross-machine read: %d %+v", code, r)
+	}
+	reopened, err := toolbox.OpenCatalog(filepath.Join(c.daemon.Home, "resources-overlay.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows := reopened.Page("").Rows; len(rows) != 1 || rows[0].Resource.Summary != patch["summary"] {
+		t.Fatalf("replica not persisted: %+v", rows)
+	}
+}
 
 func toolboxBody(t *testing.T, base, token, path string) (int, string) {
 	t.Helper()

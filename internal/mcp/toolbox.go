@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -14,8 +15,7 @@ import (
 )
 
 // Resources for agents (docs/RESOURCES.md): the same list the owner sees on the Resources page.
-// Read only here; asking to use one (resource_use) and correcting a line (resource_set) come
-// with the use log.
+// Catalog corrections are separate from actions described by resource records.
 
 type resourcesArgs struct {
 	Kind  string `json:"kind,omitempty" jsonschema:"only this kind: communication, tool, account, device or storage"`
@@ -26,12 +26,31 @@ type resourceArgs struct {
 	ID string `json:"id" jsonschema:"the resource's id, as resources lists it (e.g. agent-phone)"`
 }
 
+type resourceSetArgs struct {
+	ID    string         `json:"id" jsonschema:"existing or new resource ID"`
+	Patch map[string]any `json:"patch" jsonschema:"fields to change; for a new resource provide name, kind, summary, identity.who, rule.text and state; never include secrets"`
+}
+
 func (t *Tools) registerToolbox(s *sdk.Server) {
 	sdk.AddTool(s, &sdk.Tool{Name: "resources", Description: "Everything agents can reach to act in the world, one line each: channels (WhatsApp, mail, SMS, voice), " +
 		"tools (Companion, computer use), accounts, devices and storage, with its state and who holds it. The same list the owner sees on the Resources page. " +
 		"Look here before you ask how to reach something. Read only; resource shows one in full."}, t.resources)
 	sdk.AddTool(s, &sdk.Tool{Name: "resource", Description: "One resource in full: what it is for, who holds it, each action with its route (a tool to call, " +
 		"the holder to mail, or none yet), the rule for using it, its state and health. Never a number, an address or a key."}, t.resource)
+	sdk.AddTool(s, &sdk.Tool{Name: "resource_set", Description: "Add or correct a declared Resources record. Owner, head or project lead only. " +
+		"Provide changed fields; other fields stay as they are. Nodes synchronize declared records, never numbers, addresses, tokens or live measurements."}, t.resourceSet)
+}
+
+func (t *Tools) resourceSet(ctx context.Context, _ *sdk.CallToolRequest, in resourceSetArgs) (*sdk.CallToolResult, any, error) {
+	id := strings.TrimSpace(in.ID)
+	if id == "" {
+		return nil, nil, fmt.Errorf("resource ID is required")
+	}
+	var resource toolbox.Resource
+	if err := t.c.Do(ctx, http.MethodPatch, "/api/toolbox/"+client.Seg(id), in.Patch, &resource); err != nil {
+		return nil, nil, err
+	}
+	return text(formatResource(resource)), nil, nil
 }
 
 func (t *Tools) resources(ctx context.Context, _ *sdk.CallToolRequest, in resourcesArgs) (*sdk.CallToolResult, any, error) {
