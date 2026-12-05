@@ -21,6 +21,50 @@ func shelveWorker(t *testing.T, e *env, f *Fleet, name string) model.Agent {
 	return w
 }
 
+func TestMailWakesShelvedSeat(t *testing.T) {
+	for _, sender := range []string{"owner", "assigned chat"} {
+		t.Run(sender, func(t *testing.T) {
+			e := newEnv(t)
+			f := e.started()
+			w := shelveWorker(t, e, f, "mail-wake")
+			original := e.chat.Last(w.ID)
+			f.SweepShelved(time.Now().Add(3 * time.Hour))
+			if mustAgent(t, f, w.ID).ShelvedAt == 0 {
+				t.Fatal("worker was not shelved")
+			}
+			const marker = "wake this seat"
+			var err error
+			if sender == "owner" {
+				_, err = f.SendOwner(w.ID, marker, "")
+			} else {
+				_, err = f.DeliverExternal(w.ID, "chat:assigned-dm", marker)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			next := e.chat.Last(w.ID)
+			if next == original || mustAgent(t, f, w.ID).ShelvedAt != 0 {
+				t.Fatal("mail did not restart the same seat")
+			}
+			next.State(model.StateIdle)
+			eventually(t, "one runner input", func() bool {
+				sent := next.Sent()
+				return len(sent) == 1 && strings.Contains(sent[0], marker)
+			})
+			if _, err := f.StopAgent(OwnerCaller, w.ID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.DeliverExternal(w.ID, "chat:assigned-dm", "stay stopped"); err != nil {
+				t.Fatal(err)
+			}
+			f.deliverWaiting()
+			if e.chat.Last(w.ID) != next || mustAgent(t, f, w.ID).Queued != 1 {
+				t.Fatal("explicitly stopped seat should retain queued mail")
+			}
+		})
+	}
+}
+
 func TestShelveDoneStopsOwnedToolsKeepsPromotedAndResumes(t *testing.T) {
 	e := newEnv(t)
 	f := e.started()

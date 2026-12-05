@@ -272,6 +272,10 @@ func (f *Fleet) startAgentOpts(id, prompt string, o startOpts) error {
 		f.mu.Unlock()
 		return errf(KindConflict, "the daemon is shutting down")
 	}
+	if o.wakeForMail && !f.shelvedMailReadyLocked(r) {
+		f.mu.Unlock()
+		return nil
+	}
 	if r.accountSwitch && !o.accountSwitch {
 		f.mu.Unlock()
 		return errf(KindConflict, "a Claude account switch is already in progress")

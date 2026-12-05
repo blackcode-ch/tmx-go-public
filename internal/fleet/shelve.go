@@ -9,6 +9,11 @@ const idleShelveAfter = 2 * time.Hour
 
 func (f *Fleet) autoShelveEnabled() bool { return f.opts.AutoShelve == nil || *f.opts.AutoShelve }
 
+func (f *Fleet) shelvedMailReadyLocked(r *agentRec) bool {
+	return r.a.ShelvedAt != 0 && r.a.Queued > 0 && r.a.Desired == "stopped" &&
+		r.proc == nil && !r.starting && !r.stopping && !r.hostStopping && !f.pausedLocked(r.a.ID) && !mailHeldLocked(r)
+}
+
 // MarkDone records an explicit completion signal from the authenticated agent.
 // The current turn can finish before the idle event triggers shelving.
 func (f *Fleet) MarkDone(c Caller, id string) (model.Agent, error) {
@@ -74,7 +79,7 @@ func (f *Fleet) SweepShelved(now time.Time) {
 				return false
 			}
 			r.a.ShelvedAt, r.a.Desired = next.ShelvedAt, next.Desired
-			f.appendLocked(r, model.TimelineEntry{Kind: model.EntrySystem, Text: "Shelved automatically; start to resume."})
+			f.appendLocked(r, model.TimelineEntry{Kind: model.EntrySystem, Text: "Shelved automatically; incoming mail or Start will resume this seat."})
 			return true
 		})
 	}

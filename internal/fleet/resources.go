@@ -36,6 +36,7 @@ type startOpts struct {
 	recovery           *agentRec
 	recoveryGeneration uint64
 	deliberate         bool
+	wakeForMail        bool
 	StartOptions
 	fromQueue bool // the queue pump already admitted it
 	reattach  bool // daemon start: take over a session host an earlier daemon left running

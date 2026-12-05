@@ -44,7 +44,8 @@ func (f *Fleet) startMailLoop() {
 	})
 }
 
-// deliverWaiting offers idle agents mail and working terminals held owner turns.
+// deliverWaiting retries idle delivery, held terminal mail, and shelf wake-ups
+// that raced with the previous process stopping.
 func (f *Fleet) deliverWaiting() {
 	f.mu.Lock()
 	if f.closed {
@@ -53,7 +54,7 @@ func (f *Fleet) deliverWaiting() {
 	}
 	var ids []string
 	for id, r := range f.agents {
-		if r.proc != nil && (r.a.State == model.StateIdle || typedTerminal(r.a)) {
+		if f.shelvedMailReadyLocked(r) || (r.proc != nil && (r.a.State == model.StateIdle || typedTerminal(r.a))) {
 			ids = append(ids, id)
 		}
 	}

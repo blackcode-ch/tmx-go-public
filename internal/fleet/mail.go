@@ -389,6 +389,14 @@ func (f *Fleet) tryDeliver(id string) {
 	}
 	f.mu.Lock()
 	r, ok := f.agents[id]
+	if ok && f.shelvedMailReadyLocked(r) {
+		f.mu.Unlock()
+		release()
+		if err := f.startAgentOpts(id, "", startOpts{deliberate: true, wakeForMail: true}); err != nil {
+			f.log.Warn("wake shelved agent for mail", "agent", id, "err", err)
+		}
+		return
+	}
 	if !ok || r.proc == nil || r.accountOrigin != nil || f.pausedLocked(id) || mailHeldLocked(r) {
 		f.mu.Unlock()
 		return
