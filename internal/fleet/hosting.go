@@ -147,6 +147,9 @@ func (f *Fleet) reattachModeLocked(ctx context.Context, r *agentRec, ext extServ
 		}
 		if _, _, herr := f.harnessModeLocked(r.a.Harness, other); herr == nil {
 			f.applyModeLocked(r, other)
+			if r.a.PendingMode == other {
+				r.a.PendingMode = ""
+			}
 			f.appendLocked(r, model.TimelineEntry{Kind: model.EntrySystem,
 				Text: "Found running " + modeWhere(r.a.Harness, other) + " (switched there before the daemon restarted)"})
 			return f.reattachModeLocked(ctx, r, ext, false)

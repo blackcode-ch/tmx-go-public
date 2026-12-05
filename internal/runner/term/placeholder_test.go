@@ -17,9 +17,11 @@ func TestCodexIdlePlaceholderRepairsWorkingState(t *testing.T) {
 		{"typed draft with the same text", "", "gpt-6-astra medium · ~\\work", model.StateWorking},
 		{"wrapped footer", "\x1b[2m", "GPT-6.2-Sol default · ~\\workspace\\qa · Calculate\r\n  1+2\r\n  ← for agents · ? for shortcuts  ⚠ 1 warning · f2 to view", model.StateIdle},
 		{"wrapped footer with a typed draft", "", "GPT-6.2-Sol default · ~\\workspace\\qa · Calculate\r\n  1+2\r\n  ← for agents · ? for shortcuts  ⚠ 1 warning · f2 to view", model.StateWorking},
+		{"63-column split path", "\x1b[2m", "GPT-6.2-Sol default ·\r\n  ~\\AppData\\Local\\TiamatrixGo\\workspace\\qa\r\n  \\long-directory\r\n  Calculate\r\n  1+2\r\n  ← for agents · ? for shortcuts\r\n  ⚠ 1 warning · f2 to view", model.StateIdle},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p, _ := newGuardedTestProcess(t)
+			p.w.scr.Resize(63, 24)
 			p.w.info, _ = harness.Get(model.HarnessCodex)
 			p.state = model.StateWorking
 			p.w.scr.Write([]byte("› " + tc.style + "Ask Codex to do anything\x1b[0m\r\n\r\n  " + tc.footer))
