@@ -265,15 +265,24 @@ func (p *parser) notification(o *out, m wireMsg) {
 	case "turn/started":
 		var n wireTurnNote
 		_ = json.Unmarshal(m.Params, &n)
+		if n.ThreadID != "" && n.ThreadID != p.threadID {
+			return
+		}
 		p.turnID, p.busy, p.lastText = n.Turn.ID, true, ""
 		p.workingOrWaiting(o)
 	case "item/started":
 		var n wireItemNote
 		_ = json.Unmarshal(m.Params, &n)
+		if n.ThreadID != "" && n.ThreadID != p.threadID {
+			return
+		}
 		p.itemStarted(o, n.Item)
 	case "item/completed":
 		var n wireItemNote
 		_ = json.Unmarshal(m.Params, &n)
+		if n.ThreadID != "" && n.ThreadID != p.threadID {
+			return
+		}
 		p.mailItem(o, n)
 		p.itemCompleted(o, n.Item)
 	case "turn/completed":

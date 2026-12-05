@@ -136,6 +136,18 @@ func TestChatMailIgnoresCompletionFromPreviousTurn(t *testing.T) {
 	if got := complete("previous"); len(got.events) != 0 || !p.busy {
 		t.Fatalf("stale completion escaped after response: %+v", got.events)
 	}
+	foreign := p.line(mustLine(map[string]any{"method": "turn/started", "params": map[string]any{
+		"threadId": "another-thread", "turn": map[string]any{"id": "foreign-turn"},
+	}}))
+	if len(foreign.events) != 0 || p.turnID != "new" || !p.busy {
+		t.Fatalf("foreign start affected active mail turn: %+v", foreign.events)
+	}
+	foreign = p.line(mustLine(map[string]any{"method": "item/completed", "params": map[string]any{
+		"threadId": "another-thread", "turnId": "foreign-turn", "item": map[string]any{"id": "foreign-item", "type": "agentMessage", "text": "wrong result"},
+	}}))
+	if len(foreign.events) != 0 || p.lastText != "" {
+		t.Fatalf("foreign item affected active mail turn: %+v", foreign.events)
+	}
 	for _, ev := range complete("new").events {
 		if ev.Entry != nil && ev.Entry.Kind == model.EntryResult && ev.Entry.Text == "new failed" {
 			return
