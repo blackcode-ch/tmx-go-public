@@ -176,7 +176,7 @@ const EvRateLimit EventKind = "rate_limit"
 
 type Event struct {
 	MessageIDs []string // EvMailDelivery: local mail carried by this process
-	Delivery   string   // submitted (paste+Enter written), or unconfirmed
+	Delivery   string   // submitted requires native admission evidence
 	Kind       EventKind
 	State      model.AgentState
 	Entry      *model.TimelineEntry
@@ -192,8 +192,8 @@ type Event struct {
 
 const EvMailDelivery EventKind = "mail_delivery"
 
-// MailSender reports the terminal write effect asynchronously; accepting a
-// runner queue entry is not evidence of a submitted turn or recipient pickup.
+// MailSender reports native mail admission asynchronously. A successful
+// SendMail only confirms that the runner accepted the handoff.
 type MailSender interface {
 	SendMail(text string, ids []string) error
 }

@@ -142,4 +142,11 @@ func TestClaimMailIsSendingUntilSubmittedReceipt(t *testing.T) {
 	if m.DeliveredAt != 20 {
 		t.Fatal("reading changed submission time", m)
 	}
+	if err := s.SetMessageReceipt("m", "submitted", 35); err != nil {
+		t.Fatal(err)
+	}
+	m, _ = s.GetMessage("m")
+	if m.Receipt != "read" || m.ReceiptAt != 30 || m.DeliveredAt != 20 {
+		t.Fatal("late submission changed read receipt", m)
+	}
 }

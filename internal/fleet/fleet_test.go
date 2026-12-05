@@ -600,6 +600,16 @@ func TestMailBatchingAtIdle(t *testing.T) {
 		t.Fatalf("message_in entries: %d", in)
 	}
 	// Reading the inbox marks the mail read.
+	eventually(t, "batch receipts submitted", func() bool {
+		msgs, _ := f.Messages(OwnerCaller, "", 0)
+		delivered := 0
+		for _, m := range msgs {
+			if m.To == lead.ID && m.State == model.MsgDelivered {
+				delivered++
+			}
+		}
+		return delivered == 2
+	})
 	msgs, _ := f.Messages(lc, "", 0)
 	for _, m := range msgs {
 		if m.To == lead.ID && m.State != model.MsgRead {
