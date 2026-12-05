@@ -54,7 +54,7 @@ func TestAgentsCRUD(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.CostUSD, a.ProjectID, a.Account = 1.5, "p1", "second" // the account is stored (17 Nov)
-	a.PendingMode, a.HomeMode = model.ModeTerminal, model.ModeChat
+	a.PendingMode = model.ModeTerminal
 	if err := s.PutAgent(a); err != nil {
 		t.Fatal(err)
 	}

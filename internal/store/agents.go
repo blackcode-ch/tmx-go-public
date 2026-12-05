@@ -9,7 +9,7 @@ import (
 
 const agentCols = `id, name, project_id, parent_id, level, harness, mode, model, cwd, role, brief,
 	state, desired, session_id, pid, created_at, updated_at, last_activity_at, cost_usd, turns, error, profile, shelved_at, done_at, protected, account,
-	pending_mode, home_mode`
+	pending_mode`
 
 type scanner interface{ Scan(...any) error }
 
@@ -19,7 +19,7 @@ func scanAgent(r scanner) (model.Agent, error) {
 	err := r.Scan(&a.ID, &a.Name, &project, &parent, &a.Level, &a.Harness, &a.Mode, &a.Model,
 		&a.Cwd, &a.Role, &a.Brief, &a.State, &a.Desired, &a.SessionID, &a.PID, &a.CreatedAt,
 		&a.UpdatedAt, &a.LastActivityAt, &a.CostUSD, &a.Turns, &a.Error, &a.Profile, &a.ShelvedAt, &a.DoneAt, &a.Protected, &a.Account,
-		&a.PendingMode, &a.HomeMode)
+		&a.PendingMode)
 	a.ProjectID, a.ParentID = project.String, parent.String
 	return a, err
 }
@@ -30,7 +30,7 @@ func (s *Store) PutAgent(a model.Agent) error {
 		a.ID, a.Name, nullable(a.ProjectID), nullable(a.ParentID), a.Level, a.Harness, a.Mode, a.Model,
 		a.Cwd, a.Role, a.Brief, a.State, a.Desired, a.SessionID, a.PID, a.CreatedAt, a.UpdatedAt,
 		a.LastActivityAt, a.CostUSD, a.Turns, a.Error, a.Profile, a.ShelvedAt, a.DoneAt, a.Protected, a.Account,
-		a.PendingMode, a.HomeMode)
+		a.PendingMode)
 	return err
 }
 

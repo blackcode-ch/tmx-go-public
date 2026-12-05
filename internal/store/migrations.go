@@ -615,8 +615,7 @@ CREATE INDEX reminders_due ON reminders(state, fire_at);`,
 	// A fleet-lead label needs durable receipt provenance, not a sender-name claim.
 	`ALTER TABLE peer_messages ADD COLUMN verified_sender TEXT NOT NULL DEFAULT '';`,
 	`ALTER TABLE peer_messages ADD COLUMN verified_generation TEXT NOT NULL DEFAULT '';`,
-	`ALTER TABLE agents ADD COLUMN pending_mode TEXT NOT NULL DEFAULT '';
-ALTER TABLE agents ADD COLUMN home_mode TEXT NOT NULL DEFAULT '';`,
+	`ALTER TABLE agents ADD COLUMN pending_mode TEXT NOT NULL DEFAULT '';`,
 }
 
 func (s *Store) migrate() error {
