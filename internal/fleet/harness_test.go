@@ -261,6 +261,32 @@ func TestTerminalMailImmediateForEverySourceAndState(t *testing.T) {
 	}
 }
 
+func TestTerminalUrgentMailDoesNotWaitForIdle(t *testing.T) {
+	e := newUnguardedEnv(t)
+	f := e.started()
+	project := workerProject(t, f)
+	a, err := f.LaunchAgent(OwnerCaller, LaunchRequest{ProjectID: project, Name: "urgent-tui", Harness: model.HarnessClaude, Mode: model.ModeTerminal})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := e.term.Last(a.ID)
+	f.mu.Lock()
+	f.agents[a.ID].a.State = model.StateWorking
+	f.mu.Unlock()
+	for _, req := range []SendRequest{
+		{To: a.ID, Body: "urgent marker", Urgent: true},
+		{To: a.ID, Body: "ordinary marker"},
+	} {
+		if _, err := f.SendMessage(OwnerCaller, req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sent := p.Sent()
+	if len(sent) != 2 || !strings.Contains(sent[0], "urgent marker") || !strings.Contains(sent[1], "ordinary marker") {
+		t.Fatalf("expected ordered handoff while working, got %q", sent)
+	}
+}
+
 func TestTerminalMenuApprovalIsAnsweredThroughTheRunner(t *testing.T) {
 	e := newUnguardedEnv(t)
 	f := e.started()

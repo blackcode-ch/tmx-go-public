@@ -450,7 +450,7 @@ func (f *Fleet) tryDeliver(id string) {
 		f.mu.Unlock()
 		return
 	}
-	if priorityMail(msgs[0]) && r.a.State != model.StateIdle {
+	if !terminal && priorityMail(msgs[0]) && r.a.State != model.StateIdle {
 		f.mu.Unlock()
 		return
 	}
