@@ -150,7 +150,7 @@ const SHOTS = [
     "?mock=still#/matrix",
     ["wide", "phone"],
     async (p) => {
-      const fit = p.getByRole("button", { name: "Fit the board" }); // the canvas; a phone opens the list
+      const fit = p.getByRole("button", { name: "Home" }); // the canvas; a phone opens the list
       if (await fit.isVisible()) await fit.click();
       await p.getByRole("button", { name: /^Launch page/ }).first().click();
       await p.getByRole("region", { name: "The head" }).waitFor();
@@ -162,7 +162,7 @@ const SHOTS = [
     "?mock=still#/matrix",
     ["wide"],
     async (p) => {
-      await p.getByRole("button", { name: "Fit the board" }).click();
+      await p.getByRole("button", { name: "Home" }).click();
       await p.getByRole("button", { name: /^Launch page/ }).first().click();
       await p.getByRole("button", { name: /^You: Plan a one-page launch site/ }).click();
       await p.waitForTimeout(900);
@@ -173,7 +173,7 @@ const SHOTS = [
     "?mock=still#/matrix",
     ["wide"],
     async (p) => {
-      await p.getByRole("button", { name: "Fit the board" }).click();
+      await p.getByRole("button", { name: "Home" }).click();
       await p.getByRole("button", { name: /^Launch page/ }).first().click();
       await p.getByRole("button", { name: "Thread options" }).click();
       await p.waitForTimeout(400);

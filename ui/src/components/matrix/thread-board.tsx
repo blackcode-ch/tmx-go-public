@@ -4,6 +4,7 @@
 // the title and how far it is (a bar, 0-100), where it stands in one line, what stops it or what
 // the owner has to do, with his Your-turn card right on the row, who owns it and when it last
 // moved. A click on the title opens the thread's panel, as in the other views.
+import { activeToday } from "@/lib/matrix-board";
 import { useState } from "react";
 import { ChevronDown, ChevronUp, GripVertical } from "lucide-react";
 import { toast } from "sonner";
@@ -105,12 +106,30 @@ export function ThreadBoard({
       toast.error((err as Error).message || "The order was not saved.");
     }
   };
+  const today = activeToday(cards, now);
   const earlier = doneEarlier(cards, now);
   const count = (g: BoardGroup) => sections.find((s) => s.group === g)?.rows.length ?? 0;
 
   return (
     <div className="scroll-thin min-h-0 flex-1 overflow-y-auto" data-thread-board>
       <div className="mx-auto w-full max-w-[61.25rem] px-4 py-5">
+        <section aria-label="Active today" className="mb-5">
+          <h2 className="mb-2 text-sm font-semibold">Active today</h2>
+          <ul className="divide-y rounded-md border">
+            {today.map(({ thread }) => (
+              <li key={thread.id}>
+                <button type="button" onClick={() => onOpen(thread.id)} className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm hover:bg-accent">
+                  <span className="min-w-0 break-words">{thread.title}</span>
+                  <span className="shrink-0 text-xs text-muted-foreground">
+                    {thread.status === "waiting_on_owner" && "Waits for you "}
+                    {thread.progress != null && `${thread.progress}%`}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          {today.length === 0 && <p className="text-sm text-muted-foreground">No thread activity in the last 24 hours.</p>}
+        </section>
         <div className="mb-5 flex flex-wrap gap-2" data-board-totals>
           {BOARD_GROUPS.map((g) => (
             <span key={g.group} className="rounded-full border bg-card px-3.5 py-1 text-sm">

@@ -19,6 +19,7 @@ import { NewTopicDialog } from "@/components/board/dialogs";
 import { CardView, HeadPanel, QuestionCard, ThreadMenu } from "@/components/matrix/head";
 import { FoldedText } from "@/components/folded-text";
 import { PageHeader, PageTitle } from "@/components/page";
+import { activeToday } from "@/lib/matrix-board";
 import { ThreadBoard } from "@/components/matrix/thread-board";
 import { useNow } from "@/hooks/use-now";
 import { boardApi, colorValue, loadBoard, THREAD_COLORS, useBoard } from "@/lib/board";
@@ -284,7 +285,7 @@ export function MatrixPage() {
           ) : look === "board" ? (
             <ThreadBoard cards={shown} questions={questions} open={open} onOpen={setOpen} now={boardNow} onChanged={() => void reload()} />
           ) : look === "canvas" ? (
-            <ThreadCanvas cards={shown} open={open} onOpen={setOpen} questions={questions} turns={turns} />
+            <ThreadCanvas now={boardNow} cards={shown} open={open} onOpen={setOpen} questions={questions} turns={turns} />
           ) : look === "grid" ? (
             <ThreadGrid cards={shown} axis={by === "thread" ? null : by} rows={pivot} open={open} onOpen={setOpen} />
           ) : (
@@ -410,12 +411,14 @@ function ThreadRow({ card, top, height, active, onOpen }: { card: ThreadCard; to
 /** The canvas: one string per project (and one for threads under none), a card per thread. */
 function ThreadCanvas({
   cards,
+  now,
   open,
   onOpen,
   questions,
   turns,
 }: {
   cards: ThreadCard[];
+  now: number;
   open: string | null;
   onOpen: (id: string) => void;
   questions: Map<string, Approval[]>;
@@ -423,17 +426,22 @@ function ThreadCanvas({
 }) {
   const projects = useStore((s) => s.projects);
   const lanes = useMemo(() => {
+    const today = activeToday(cards, now);
+    const recent = new Set(today.map((card) => card.thread.id));
     const m = new Map<string, ThreadCard[]>();
     for (const c of cards) {
+      if (recent.has(c.thread.id)) continue;
       const key = c.thread.project_id ?? "";
       m.set(key, [...(m.get(key) ?? []), c]);
     }
-    return [...m.entries()].sort(([a], [b]) => (a === "" ? 1 : b === "" ? -1 : 0));
-  }, [cards]);
+    const lanes = [...m.entries()].sort(([a], [b]) => (a === "" ? 1 : b === "" ? -1 : 0));
+    lanes.splice(Math.floor(lanes.length / 2), 0, ["today", today]);
+    return lanes;
+  }, [cards, now]);
   return (
-    <Canvas storageKey="tmx.matrix.view">
+    <Canvas homeOnLoad>
       {lanes.map(([pid, list], i) => {
-        const title = pid ? (projects[pid]?.name ?? "Project") : "Everything else";
+        const title = pid === "today" ? "Today" : pid ? (projects[pid]?.name ?? "Project") : "Everything else";
         const color = colorValue(THREAD_COLORS[(i + 1) % THREAD_COLORS.length]);
         return (
           <LaneFrame key={pid || "none"} title={title} color={color} lifted={false} shift={0}>
@@ -468,7 +476,8 @@ function ThreadCardView({ card, active, onOpen, asks, turns }: { card: ThreadCar
       <span className="block text-sm font-medium">{th.title}</span>
       {th.intent_text && <span className="mt-1 line-clamp-2 block text-xs text-muted-foreground">“{th.intent_text}”</span>}
       <span className="mt-2 flex flex-wrap items-center gap-x-2 text-2xs text-muted-foreground">
-        <span className="text-foreground">{statusLabel(th)}</span>
+        <span className="text-foreground">{th.status === "waiting_on_owner" ? "Waits for you" : statusLabel(th)}</span>
+        {th.progress != null && <span>{th.progress}%</span>}
         {th.lifecycle === "ongoing" && <span>ongoing</span>}
         {(card.silent_hours ?? 0) > 0 && <span className="text-destructive">silent {Math.round((card.silent_hours ?? 0) / 24)}d</span>}
         {card.last_event_at ? <span>{relativeTime(card.last_event_at)}</span> : null}

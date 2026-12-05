@@ -39,6 +39,13 @@ export function lastMoved(c: CardLike): number {
   return Math.max(c.last_event_at ?? 0, c.thread.updated_at ?? 0);
 }
 
+export function activeToday<T extends CardLike>(cards: T[], now: number): T[] {
+  const cutoff = now - 24 * 60 * 60 * 1000;
+  return cards
+    .filter((card) => !card.thread.archived && (card.last_event_at ?? 0) >= cutoff)
+    .sort((a, b) => (b.last_event_at ?? 0) - (a.last_event_at ?? 0));
+}
+
 /** The start of the local day that holds now. */
 export function startOfDay(now: number): number {
   const d = new Date(now);

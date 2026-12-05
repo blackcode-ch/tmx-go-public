@@ -2,7 +2,7 @@
 // (components/chat/board-view.tsx): strings of cards on a sheet you pan and zoom, a header
 // per string (title, menu, log preview) that you drag sideways to set the urgency order.
 // What hangs on the strings, and where the data comes from, is the page's.
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ArrowLeft, ArrowRight, BookmarkPlus, ChevronUp, Maximize, Minus, MoreHorizontal, Palette, Plus, ScrollText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -100,29 +100,29 @@ export function useLaneOrder(ids: string[], save: (ids: string[]) => void) {
 // ---------------------------------------------------------------------------------------------
 // canvas: drag the background to pan, wheel to scroll, pinch or Ctrl+wheel to zoom
 
-export function Canvas({ children, storageKey = "tmx.board.view" }: { children: ReactNode; storageKey?: string }) {
+export function Canvas({ children, storageKey = "tmx.board.view", homeOnLoad = false }: { children: ReactNode; storageKey?: string; homeOnLoad?: boolean }) {
   const outer = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
-  const [view, setView] = useState<View>(() => loadView(storageKey));
+  const [view, setView] = useState<View>(() => homeOnLoad ? { x: 0, y: 0, z: 1 } : loadView(storageKey));
   const viewRef = useRef(view);
   viewRef.current = view;
 
   const apply = useCallback(
     (v: View) => {
       setView(v);
-      saveView(storageKey, v);
+      if (!homeOnLoad) saveView(storageKey, v);
     },
-    [storageKey],
+    [homeOnLoad, storageKey],
   );
 
   const zoomAt = useCallback(
     (z: number, cx: number, cy: number) => {
       const v = viewRef.current;
-      const nz = clampZ(z);
+      const nz = homeOnLoad ? Math.min(MAX_Z, Math.max(0.001, z)) : clampZ(z);
       // keep the point under (cx, cy) where it is
       apply({ z: nz, x: cx - ((cx - v.x) * nz) / v.z, y: cy - ((cy - v.y) * nz) / v.z });
     },
-    [apply],
+    [apply, homeOnLoad],
   );
 
   const fit = useCallback(() => {
@@ -131,9 +131,19 @@ export function Canvas({ children, storageKey = "tmx.board.view" }: { children: 
     if (!o || !i) return;
     const w = i.offsetWidth;
     const h = i.offsetHeight;
+    if (homeOnLoad) {
+      if (!w || !h || !o.clientWidth || !o.clientHeight) return;
+      const z = Math.min(1, o.clientWidth / w, Math.max(1, o.clientHeight - 32) / h);
+      apply({ z, x: (o.clientWidth - w * z) / 2, y: (o.clientHeight - h * z) / 2 });
+      return;
+    }
     const z = clampZ(Math.min(1, o.clientWidth / w, (o.clientHeight - 24) / h));
     apply({ z, x: Math.max(0, (o.clientWidth - w * z) / 2), y: 0 });
-  }, [apply]);
+  }, [apply, homeOnLoad]);
+
+  useLayoutEffect(() => {
+    if (homeOnLoad) fit();
+  }, [fit, homeOnLoad]);
 
   useEffect(() => {
     const el = outer.current;
@@ -248,8 +258,8 @@ export function Canvas({ children, storageKey = "tmx.board.view" }: { children: 
         </Tooltip>
         <Tooltip>
           <TooltipTrigger asChild>
-            <Button variant="ghost" size="icon-sm" onClick={fit} aria-label="Fit the board">
-              <Maximize className="size-3.5" />
+            <Button variant="ghost" size="icon-sm" onClick={fit} className={homeOnLoad ? "w-auto px-2" : undefined} aria-label={homeOnLoad ? "Home" : "Fit the board"}>
+              {homeOnLoad ? "Home" : <Maximize className="size-3.5" />}
             </Button>
           </TooltipTrigger>
           <TooltipContent>Fit everything (or double-click the canvas)</TooltipContent>
