@@ -67,6 +67,8 @@ func (r inputReceipt) wait(p *process) bool {
 		select {
 		case <-p.done:
 			return false
+		case <-p.receiptStop:
+			return r.seen()
 		case <-timer.C:
 			return r.seen()
 		case <-ticker.C:

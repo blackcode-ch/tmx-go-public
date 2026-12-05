@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/blackcode-ch/tmx-go/internal/model"
 	"github.com/blackcode-ch/tmx-go/internal/runner"
 )
 
@@ -63,7 +64,7 @@ type receiptTestPipes struct {
 
 func (c receiptTestPipes) Write(b []byte) (int, error) { return c.write(b) }
 
-func TestClaudeChatSendMailWaitsForNativeTranscript(t *testing.T) {
+func TestClaudeChatMailReceiptPrecedesFastResult(t *testing.T) {
 	const prompt = "Caveat: first mail\n"
 	cwd, root := t.TempDir(), t.TempDir()
 	gotWrite := make(chan string, 1)
@@ -76,7 +77,7 @@ func TestClaudeChatSendMailWaitsForNativeTranscript(t *testing.T) {
 		return len(b), nil
 	}}
 	p := (chatRunner{log: slog.Default()}).newProcess(c, runner.Spec{Cwd: cwd, Env: []string{EnvConfigDir + "=" + root}}, 0)
-	defer close(p.done)
+	t.Cleanup(func() { close(p.done) })
 	returned := make(chan error, 1)
 	go func() { returned <- p.SendMail(prompt, []string{"message-id"}) }()
 	select {
@@ -87,12 +88,28 @@ func TestClaudeChatSendMailWaitsForNativeTranscript(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("no stdin write")
 	}
+	go p.handle([]byte(`{"type":"result","subtype":"success","session_id":"fresh","result":"done"}`))
+	// A fresh session ID can first appear in the result. It must reach receipt
+	// discovery while the result and Idle remain behind the native evidence.
+	deadline := time.After(2 * time.Second)
+	waitingForSession := true
+	for waitingForSession {
+		select {
+		case ev := <-p.events:
+			if ev.Kind == runner.EvSession && ev.SessionID == "fresh" {
+				waitingForSession = false
+			}
+		case <-deadline:
+			t.Fatal("fast result did not disclose fresh session")
+		}
+	}
 	select {
+	case ev := <-p.events:
+		t.Fatalf("event published before native admission: %+v", ev)
 	case err := <-returned:
 		t.Fatalf("SendMail returned before native admission: %v", err)
 	case <-time.After(150 * time.Millisecond):
 	}
-	p.handle([]byte(`{"type":"system","subtype":"init","session_id":"fresh"}`))
 	dir := ProjectDir(root, cwd)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
@@ -108,14 +125,30 @@ func TestClaudeChatSendMailWaitsForNativeTranscript(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("SendMail did not confirm native input")
 	}
-	for len(p.events) > 0 {
-		ev := <-p.events
-		if ev.Kind == runner.EvMailDelivery {
-			if ev.Delivery != "submitted" || len(ev.MessageIDs) != 1 || ev.MessageIDs[0] != "message-id" {
-				t.Fatal(ev)
+	submitted, result := false, false
+	deadline = time.After(2 * time.Second)
+	for {
+		select {
+		case ev := <-p.events:
+			switch {
+			case ev.Kind == runner.EvMailDelivery:
+				if ev.Delivery != "submitted" || len(ev.MessageIDs) != 1 || ev.MessageIDs[0] != "message-id" {
+					t.Fatal(ev)
+				}
+				submitted = true
+			case ev.Kind == runner.EvTimeline && ev.Entry != nil:
+				if !submitted || ev.Entry.Kind != model.EntryResult {
+					t.Fatal(ev)
+				}
+				result = true
+			case ev.Kind == runner.EvState && ev.State == model.StateIdle:
+				if !submitted || !result {
+					t.Fatal("Idle preceded native receipt or result")
+				}
+				return
 			}
-			return
+		case <-deadline:
+			t.Fatal("native submission, result and Idle did not all arrive")
 		}
 	}
-	t.Fatal("no submission receipt")
 }

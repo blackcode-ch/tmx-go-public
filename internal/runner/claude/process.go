@@ -126,13 +126,14 @@ func (r chatRunner) Start(ctx context.Context, spec runner.Spec) (runner.Process
 
 func (r chatRunner) newProcess(c pipes, spec runner.Spec, offset uint64) *process {
 	p := &process{
-		c:      c,
-		in:     true,
-		events: make(chan runner.Event, EventBuffer),
-		done:   make(chan struct{}),
-		log:    r.log.With("agent", spec.Name),
-		offset: offset,
-		asked:  map[string]runner.ApprovalRequest{},
+		c:           c,
+		in:          true,
+		events:      make(chan runner.Event, EventBuffer),
+		done:        make(chan struct{}),
+		log:         r.log.With("agent", spec.Name),
+		offset:      offset,
+		asked:       map[string]runner.ApprovalRequest{},
+		receiptStop: make(chan struct{}),
 	}
 	if root := ConfigRoot(MergeEnv(BaseEnv(), spec.Env...)); root != "" {
 		p.transcripts = ProjectDir(root, spec.Cwd)
@@ -213,6 +214,7 @@ func (p *process) Detach() bool {
 	p.mu.Lock()
 	p.detached = true
 	p.mu.Unlock()
+	p.cancelReceipt.Do(func() { close(p.receiptStop) })
 	_ = hp.Close() // run ends; it hands over (saveHandover)
 	return true
 }
@@ -250,10 +252,13 @@ type process struct {
 	offset   uint64 // in claude's output: the end of the last complete line handled
 	detached bool
 	asked    map[string]runner.ApprovalRequest // approvals emitted and not withdrawn (handover)
+	mailDone chan struct{}                     // pending native receipt, or nil
 
-	done     chan struct{} // closed after EvExit was emitted and events closed
-	stopOnce sync.Once
-	log      *slog.Logger
+	done          chan struct{} // closed after EvExit was emitted and events closed
+	stopOnce      sync.Once
+	receiptStop   chan struct{} // closed on Stop or Detach
+	cancelReceipt sync.Once
+	log           *slog.Logger
 }
 
 func (p *process) Events() <-chan runner.Event { return p.events }
@@ -296,22 +301,27 @@ const tmxInterruptNotice = "Tiamatrix interrupted the previous turn. A running c
 
 // Send starts a user turn. Sending while a turn runs is allowed: claude queues it.
 func (p *process) Send(text string) error {
-	_, err := p.send(text, false)
+	_, err := p.send(text, nil)
 	return err
 }
 
 // SendMail confirms the exact new native user record before publishing submission.
 func (p *process) SendMail(text string, ids []string) error {
-	receipt, err := p.send(text, true)
-	if err != nil {
-		return err
-	}
+	done := make(chan struct{})
+	receipt, err := p.send(text, done)
 	stage := "unconfirmed"
-	if receipt.wait(p) {
+	if err == nil && receipt.wait(p) {
 		stage = "submitted"
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.mailDone == done {
+		defer close(done)
+		p.mailDone = nil
+	}
+	if err != nil {
+		return err
+	}
 	if p.closed {
 		return errors.New("claude: process exited while confirming mail")
 	}
@@ -319,13 +329,20 @@ func (p *process) SendMail(text string, ids []string) error {
 	return nil
 }
 
-func (p *process) send(text string, confirm bool) (inputReceipt, error) {
+func (p *process) send(text string, mailDone chan struct{}) (inputReceipt, error) {
 	p.wmu.Lock()
 	defer p.wmu.Unlock()
 	if !p.in {
 		return inputReceipt{}, errors.New("claude: input closed")
 	}
 	p.mu.Lock()
+	if mailDone != nil && p.mailDone != nil {
+		p.mu.Unlock()
+		return inputReceipt{}, errors.New("claude: a mail receipt is pending")
+	}
+	if mailDone != nil {
+		p.mailDone = mailDone
+	}
 	p.parser.busy = true
 	sid := p.parser.sessionID
 	interrupted := p.parser.tmxInterrupted
@@ -341,7 +358,7 @@ func (p *process) send(text string, confirm bool) (inputReceipt, error) {
 		text = "[tmx system notice] " + tmxInterruptNotice + "\n\n" + text
 	}
 	var receipt inputReceipt
-	if confirm {
+	if mailDone != nil {
 		receipt = newInputReceipt(p.transcripts, sid, text)
 	}
 	_, err := p.c.Write(userMessage(text, sid))
@@ -420,6 +437,7 @@ func (p *process) interrupt(owner bool) error {
 // process group and kills it after killGrace.
 func (p *process) Stop(ctx context.Context) error {
 	p.stopOnce.Do(func() {
+		p.cancelReceipt.Do(func() { close(p.receiptStop) })
 		p.wmu.Lock()
 		if p.in {
 			_ = p.c.CloseInput()
@@ -515,7 +533,20 @@ func (p *process) run() {
 func (p *process) handle(line []byte) {
 	p.mu.Lock()
 	o := p.parser.line(line)
-	p.emitAll(o.events)
+	done := p.mailDone
+	for _, ev := range o.events {
+		if done != nil && (ev.Kind == runner.EvTimeline && ev.Entry != nil && ev.Entry.Kind == model.EntryResult ||
+			ev.Kind == runner.EvState && ev.State == model.StateIdle) {
+			// A fast result can arrive while the transcript is first being
+			// written. Let receipt discovery see the parsed session ID, and
+			// publish the native receipt before Fleet observes turn completion.
+			p.mu.Unlock()
+			<-done
+			p.mu.Lock()
+			done = nil
+		}
+		p.emit(ev)
+	}
 	p.mu.Unlock()
 	for _, r := range o.replies {
 		if err := p.write(r); err != nil {
