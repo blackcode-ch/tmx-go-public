@@ -30,6 +30,7 @@ func startP2P(paths config.Paths, cfg config.Config, log *slog.Logger) *p2p.Host
 	}
 	if pc != nil {
 		o.Port, o.Relays, o.Bootstrap, o.AllowLoopback, o.ListenAddrs = pc.Port, pc.Relays, pc.Bootstrap, pc.Loopback, pc.ListenAddrs
+		o.FileBytesPerSecond = pc.FileBytesPerSecond
 	}
 	h, err := p2p.New(o)
 	if err != nil {
