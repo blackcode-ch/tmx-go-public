@@ -9,14 +9,13 @@ import (
 	"strings"
 
 	"github.com/blackcode-ch/tmx-go/internal/config"
-	"github.com/blackcode-ch/tmx-go/internal/harness"
 )
 
 // SeedProjectTrust runs while the caller holds the Claude config start ticket.
 // Only the resolved project under the daemon's workspace is eligible. Uploads
 // are already granted through managed additionalDirectories.
 func SeedProjectTrust(env []string, workspace, cwd string) error {
-	if workspace == "" || !harness.TrustableFolder(cwd) {
+	if workspace == "" || !filepath.IsAbs(cwd) {
 		return nil
 	}
 	base, err := filepath.EvalSymlinks(workspace)

@@ -662,7 +662,7 @@ func (f *Fleet) guardSpecLocked(r *agentRec, spec *runner.Spec) error {
 	if a.Harness != model.HarnessClaude {
 		return nil // no adapter for this harness: it starts, with the warning above
 	}
-	if warn == nil {
+	if warn == nil && harness.TrustableFolder(a.Cwd) {
 		spec.ClaudeTrustRoot = f.opts.Workspace
 	}
 	// The hook is installed also when hooks are disabled now: it works again as soon as the
