@@ -458,6 +458,42 @@ func TestStopEndsTheRecordedHost(t *testing.T) {
 	}
 }
 
+func TestStopDelayedExit(t *testing.T) {
+	dir := writeInfo(t)
+	killed := stubStop(t, []liveness{hostAlive, hostAlive, hostGone}, nil, nil, false)
+	gone, err := Stop(dir)
+	if err != nil || gone || !*killed {
+		t.Fatalf("gone=%v err=%v killed=%v", gone, err, *killed)
+	}
+	if _, err := os.Stat(filepath.Join(dir, infoFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("host.json not removed: %v", err)
+	}
+}
+
+func TestStopPersistentFailure(t *testing.T) {
+	dir := writeInfo(t)
+	killed := stubStop(t, []liveness{hostAlive}, nil, errors.New("access denied"), false)
+	gone, err := Stop(dir)
+	if err == nil || gone || !*killed {
+		t.Fatalf("gone=%v err=%v killed=%v", gone, err, *killed)
+	}
+	if _, err := os.Stat(filepath.Join(dir, infoFile)); err != nil {
+		t.Fatalf("host.json removed: %v", err)
+	}
+}
+
+func TestStopUnknownLiveness(t *testing.T) {
+	dir := writeInfo(t)
+	killed := stubStop(t, []liveness{hostAlive, hostUnknown}, nil, errors.New("access denied"), false)
+	gone, err := Stop(dir)
+	if !errors.Is(err, ErrHostUnknown) || gone || !*killed {
+		t.Fatalf("gone=%v err=%v killed=%v", gone, err, *killed)
+	}
+	if _, err := os.Stat(filepath.Join(dir, infoFile)); err != nil {
+		t.Fatalf("host.json removed: %v", err)
+	}
+}
+
 func TestStopNeverKillsAnotherProcess(t *testing.T) {
 	old := killHost
 	killed := false

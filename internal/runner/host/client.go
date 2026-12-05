@@ -162,13 +162,21 @@ func Stop(dir string) (gone bool, err error) {
 	if err := killProgram(in); err != nil && childOfHost(in) {
 		return false, fmt.Errorf("the agent's program could not be ended: %w", err)
 	}
-	if err := killHost(in); err != nil {
-		// A failed kill on Windows can race the completion of an earlier termination.
-		// Observe only the recorded identity, and retain the state unless it is gone.
-		if !waitHostGone(in, 2*time.Second, 25*time.Millisecond, time.Now, time.Sleep) {
-			return false, err
+	killErr := killHost(in)
+	// Regardless of killHost's immediate result we must ensure the host process has really exited.
+	// On Windows a successful kill can still be racing with the process termination, and a
+	// failed kill (e.g. Access is denied) can be a transient race where the process exits
+	// shortly after. We therefore wait up to a bounded deadline for the recorded host to be
+	// gone, using its identity only.
+	if !waitHostGone(in, 2*time.Second, 25*time.Millisecond, time.Now, time.Sleep) {
+		// If the host is still alive after the deadline we keep the recorded state and surface
+		// the original kill error (if any) or a generic timeout error.
+		if killErr != nil {
+			return false, killErr
 		}
+		return false, fmt.Errorf("%w: host still alive after stop attempt", ErrHostUnknown)
 	}
+	// Host is confirmed gone – safe to clean up recorded state.
 	_ = os.Remove(filepath.Join(dir, infoFile))
 	_ = os.Remove(filepath.Join(dir, stateFile))
 	return false, nil
