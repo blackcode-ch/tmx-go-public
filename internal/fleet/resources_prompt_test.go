@@ -66,6 +66,11 @@ func TestNumberedResourcesReachManagedLaunches(t *testing.T) {
 			if target < 0 || strings.Contains(instructions, "Unnumbered row") {
 				t.Fatal("missing digest or an unnumbered row was included")
 			}
+			welcome := strings.Index(instructions, "# Welcome to blackcode")
+			if welcome < 0 || welcome >= target || !strings.Contains(instructions[welcome:target], "You are "+a.Name+".") ||
+				strings.Contains(instructions[welcome:target], "{{") {
+				t.Fatal("launch welcome was not rendered before the numbered digest")
+			}
 			for _, required := range []string{worksFirstRules, calibrationRules, mailRules} {
 				if i := strings.Index(instructions, required); i < 0 || i >= target {
 					t.Fatal("the catalog displaced required instructions")
