@@ -31,6 +31,25 @@ func TestCodexStartupMailWaitsForComposerWithoutDismissal(t *testing.T) {
 	noOwnerWrite(t, pty)
 }
 
+func TestCodexFoldedPasteRetriesOnce(t *testing.T) {
+	p, pty := settleTestProcess(t)
+	p.w.info, _ = harness.Get(model.HarnessCodex)
+	close(pty.release)
+	drainOwnerWritesStarted(p, pty)
+	p.w.scr.Write([]byte("\x1b[2J\x1b[H› [Pasted Content 9988 chars]\r\n\r\n  GPT-6.2-Sol default · ~\\work"))
+	chip := p.w.pendingCodexPaste()
+	if chip == "" {
+		t.Fatal("folded paste was not detected")
+	}
+	out := make(chan string, 1)
+	go func() { out <- p.w.confirmCodexPaste(chip, true) }()
+	expectOwnerWrite(t, pty, "\r")
+	if stage := <-out; stage != "unconfirmed" || !p.w.mailPasteHeld {
+		t.Fatalf("persistent chip: stage=%s held=%v", stage, p.w.mailPasteHeld)
+	}
+	noOwnerWrite(t, pty)
+}
+
 func TestClaudeLaunchPromptWaitsForComposerThenSubmitsOnce(t *testing.T) {
 	p, pty := settleTestProcess(t)
 	p.state = model.StateStarting

@@ -7,6 +7,27 @@ import (
 	"github.com/blackcode-ch/tmx-go/internal/model"
 )
 
+var codexPasteChip = regexp.MustCompile(`^›\s*\[Pasted Content [0-9]+ chars\]$`)
+
+// Only inspect the current prompt, not a chip quoted in earlier output.
+func (w *watcher) pendingCodexPaste() string {
+	if w.info.Name != model.HarnessCodex {
+		return ""
+	}
+	lines := w.scr.Lines()
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if !strings.HasPrefix(line, "›") {
+			continue
+		}
+		if codexPasteChip.MatchString(line) {
+			return line
+		}
+		break
+	}
+	return ""
+}
+
 var codexFooter = regexp.MustCompile(`(?i)(\d+% (?:context )?left|\? for shortcuts|\s·\s(?:[A-Za-z]:\\|~|/))`)
 
 // boxEmpty is emptyComposer for the watcher's screen, and also true when the input

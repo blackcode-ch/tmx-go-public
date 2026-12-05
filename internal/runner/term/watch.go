@@ -57,6 +57,7 @@ type watcher struct {
 	humanInputAt        time.Time   // protects human input before the TUI has echoed it
 	ready               bool        // the input box has been seen: sends are typed, not queued
 	mailMenuHeld        bool        // only a menu that did not dismiss can hold live mail
+	mailPasteHeld       bool        // a folded Codex paste remains unsubmitted
 	mailTyping          bool        // selected mail owns the paste/Enter transaction, guarded by p.mu
 	queued              []mailInput // sends waiting for the input box
 	pending             *pendingMenu
@@ -262,11 +263,14 @@ func (w *watcher) evaluate() {
 	if gate != "" {
 		_ = w.pick(gate, nil)
 	}
-	// State observation never gates delivery. A formerly open menu is the
-	// sole exception: resume the FIFO once a normal composer is observed.
+	// Resume the FIFO once a menu or known unsent paste leaves the composer.
 	if d.State == screen.Idle || d.State == screen.Working {
+		pastePending := w.pendingCodexPaste() != ""
 		p.mu.Lock()
 		w.mailMenuHeld = false
+		if !pastePending {
+			w.mailPasteHeld = false
+		}
 		p.mu.Unlock()
 		w.pumpMail()
 	}
@@ -530,7 +534,7 @@ func (w *watcher) pumpMail() {
 	default:
 	}
 	w.p.mu.Lock()
-	if w.mailTyping || w.mailMenuHeld || len(w.queued) == 0 {
+	if w.mailTyping || w.mailMenuHeld || w.mailPasteHeld || len(w.queued) == 0 {
 		w.p.mu.Unlock()
 		return
 	}
@@ -617,8 +621,8 @@ func (w *watcher) typeMail(input mailInput) {
 	}
 	time.AfterFunc(w.info.SubmitDelay, func() {
 		defer func() {
-			// The next paste starts as soon as this Enter transaction ends.
-			// No idle, draft, human-typing, readiness or post-submit timer gate.
+			// The next paste starts after this input transaction unless an
+			// unresolved menu or an unsubmitted folded paste still holds it.
 			w.inputMu.Unlock()
 			w.p.mu.Lock()
 			w.mailTyping = false
@@ -636,9 +640,13 @@ func (w *watcher) typeMail(input mailInput) {
 				w.mailStage(input, "submit_menu_check")
 			}
 			if err == nil && !w.menuNow() {
+				chip := w.pendingCodexPaste()
 				w.mailStage(input, "enter_write")
 				if err = w.p.write([]byte("\r")); err == nil {
 					stage = "submitted"
+					if chip != "" {
+						stage = w.confirmCodexPaste(chip, empty)
+					}
 				}
 			}
 		}
@@ -649,6 +657,31 @@ func (w *watcher) typeMail(input mailInput) {
 			w.p.mu.Unlock()
 		}
 	})
+}
+
+// Retry once only if the same folded paste is still visible in an initially
+// empty composer. inputMu prevents concurrent keys throughout the attempt.
+func (w *watcher) confirmCodexPaste(chip string, retry bool) string {
+	select {
+	case <-w.p.done:
+		return "unconfirmed"
+	case <-time.After(300 * time.Millisecond):
+	}
+	if w.menuNow() {
+		return "unconfirmed"
+	}
+	if w.pendingCodexPaste() == "" {
+		return "submitted"
+	}
+	if retry && w.pendingCodexPaste() == chip && w.classify().State == screen.Idle {
+		if err := w.p.write([]byte("\r")); err == nil {
+			return w.confirmCodexPaste(chip, false)
+		}
+	}
+	w.p.mu.Lock()
+	w.mailPasteHeld = true
+	w.p.mu.Unlock()
+	return "unconfirmed"
 }
 
 // Called only while inputMu owns the entire mail transaction. A menu that
