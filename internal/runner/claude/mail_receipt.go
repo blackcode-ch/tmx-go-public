@@ -104,9 +104,11 @@ func (r inputReceipt) seen() bool {
 			Type      string
 			SessionID string `json:"sessionId"`
 			Timestamp time.Time
+			Message   struct{ Role string }
 		}
 		line := lines.Bytes()
-		if json.Unmarshal(line, &rec) != nil || rec.Type != "user" || rec.SessionID != r.session || rec.Timestamp.Before(r.notBefore) {
+		if json.Unmarshal(line, &rec) != nil || rec.Type != "user" || rec.Message.Role != "user" ||
+			rec.SessionID != r.session || rec.Timestamp.Before(r.notBefore) {
 			continue
 		}
 		if _, prompt := TranscriptLine(line); prompt == r.prompt {
