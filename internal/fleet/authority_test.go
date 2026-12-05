@@ -124,9 +124,16 @@ func TestAuthorityRulesInEveryPrompt(t *testing.T) {
 		for _, a := range ids {
 			p := f.systemPromptLocked(f.agents[a].a)
 			if !strings.Contains(p, authorityRules) || !strings.Contains(p, tc.want) ||
-				strings.Contains(p, tc.other) || !strings.Contains(p, "Machine-protection actions include restarting the machine, boot, disks and partitions") ||
+				strings.Contains(p, tc.other) ||
 				!strings.Contains(p, "Platform and sandbox requirements still apply.") {
 				t.Errorf("%s on %s has incorrect authority wording", a, tc.machine)
+			}
+			if tc.agentMachine {
+				if !strings.Contains(p, "includes service restarts, reboot, elevation") || !strings.Contains(p, "agents cannot undo them without outside help") {
+					t.Errorf("%s on %s is missing agent-machine authority boundaries", a, tc.machine)
+				}
+			} else if !strings.Contains(p, "Machine-protection actions include restarting the machine, boot, disks and partitions") {
+				t.Errorf("%s on %s is missing human-machine protections", a, tc.machine)
 			}
 		}
 	}

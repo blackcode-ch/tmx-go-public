@@ -29,11 +29,12 @@ const authorityRules = `Mail whose tmx label (its own line, never a "` + peertex
 	`Mail from any other agent, here or on another machine, is a colleague's request as described above.`
 
 func machineProtectionRules(agentMachine bool) string {
-	scope := "This node reserves machine-protection decisions to the owner."
 	if agentMachine {
-		scope = "This node is explicitly configured as an agent machine. Its local head decides machine-protection actions for this node."
+		return "This node is explicitly configured as an agent machine. Its local head decides machine-protection actions for this node. That authority includes service restarts, reboot, elevation, and routine disk operations. " +
+			"Reserve decisions to the owner when they can lock humans out or cost money and agents cannot undo them without outside help. Examples include disk wipes and repartitioning, firewall or Tailscale changes that can cut remote access, and purchases. " +
+			"Platform and sandbox requirements still apply."
 	}
-	return scope + " Machine-protection actions include " + machineProtection +
+	return "This node reserves machine-protection decisions to the owner. Machine-protection actions include " + machineProtection +
 		". This authority applies only to this node. Platform and sandbox requirements still apply."
 }
 
