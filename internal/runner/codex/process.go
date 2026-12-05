@@ -36,6 +36,11 @@ const EventBuffer = 1024
 const (
 	stderrTail = 8 << 10
 	killGrace  = 3 * time.Second
+	// exitTimeout bounds waitExit: how long Stop waits, after killing the process, for the
+	// event loop to end once the process itself is confirmed dead (sysinfo.Alive).
+	exitTimeout = 5 * time.Second
+	// deadPollInterval is how often waitExit rechecks sysinfo.Alive and p.done.
+	deadPollInterval = 500 * time.Millisecond
 )
 
 // deniedDefault is the fleet's deny message when the owner gave none; only a real reason is
@@ -96,7 +101,7 @@ func (r chatRunner) Start(ctx context.Context, spec runner.Spec) (runner.Process
 		return nil, err
 	}
 	p := &process{
-		cmd: cmd, stdin: stdin,
+		cmd: cmd, stdin: stdin, stdout: stdout,
 		events:     make(chan runner.Event, EventBuffer),
 		stderr:     &tailBuffer{max: stderrTail},
 		done:       make(chan struct{}),
@@ -171,7 +176,8 @@ type process struct {
 	guardLease *codexguard.Lease
 	cmd        *exec.Cmd
 	stdin      io.WriteCloser
-	wmu        sync.Mutex // serialises stdin writes
+	stdout     io.ReadCloser // closed by waitExit to unblock run's read once cmd is confirmed dead
+	wmu        sync.Mutex    // serialises stdin writes
 	seq        atomic.Int64
 
 	mu     sync.Mutex // guards parser and emission order
@@ -309,8 +315,35 @@ func (p *process) Stop(ctx context.Context) error {
 	case <-time.After(killGrace):
 	}
 	kill(p.cmd)
-	<-p.done
-	return nil
+	return p.waitExit()
+}
+
+// waitExit bounds the wait for p.done once the process has been killed. A descendant it
+// spawned may have inherited the stdout handle (the default on Windows unless a tool clears
+// it) and still be holding the pipe open, so run's read of stdout never sees EOF and p.done
+// never closes even though the process itself is gone. Once sysinfo.Alive confirms the
+// process is dead, waitExit closes our read end so that blocked read ends on error, driving
+// the ordinary cmd.Wait/EvExit/close(p.done) sequence in run -- no exit is synthesized here.
+// A process sysinfo still reports alive is left alone: closing stdout under it would cut off
+// output from something that is genuinely still running.
+func (p *process) waitExit() error {
+	deadline := time.Now().Add(exitTimeout)
+	closedStdout := false
+	for {
+		wait := min(deadPollInterval, time.Until(deadline))
+		if wait <= 0 {
+			return nil
+		}
+		select {
+		case <-p.done:
+			return nil
+		case <-time.After(wait):
+		}
+		if !closedStdout && p.cmd.Process != nil && !sysinfo.Alive(p.cmd.Process.Pid) {
+			_ = p.stdout.Close()
+			closedStdout = true
+		}
+	}
 }
 
 func (p *process) run(stdout io.Reader) {
