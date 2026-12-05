@@ -23,6 +23,7 @@ import (
 	"github.com/blackcode-ch/tmx-go/internal/claudeext"
 	"github.com/blackcode-ch/tmx-go/internal/companion"
 	"github.com/blackcode-ch/tmx-go/internal/config"
+	"github.com/blackcode-ch/tmx-go/internal/contentpack"
 	"github.com/blackcode-ch/tmx-go/internal/fleet"
 	"github.com/blackcode-ch/tmx-go/internal/gate"
 	"github.com/blackcode-ch/tmx-go/internal/jobs"
@@ -90,6 +91,8 @@ type Options struct {
 	Accounts  *accounts.Service  // /api/accounts...; nil = 501
 	ClaudeExt *claudeext.Service // /api/claude/...; nil = 501
 	Peers     *peers.Client      // the Python fleet interop (peers.go); nil = no peer routes
+
+	ContentPack *contentpack.Store // nil = pack import and sync disabled
 }
 
 type Server struct {
@@ -147,6 +150,8 @@ type Server struct {
 	peerMux   http.Handler
 	pin       *ownerpin.Store // the owner PIN (ownerpin.go)
 
+	contentPack *contentpack.Store
+
 	// the same Wi-Fi fallback (phonelan.go)
 	lan           atomic.Bool
 	lanMu         sync.Mutex
@@ -186,6 +191,10 @@ func New(o Options) *Server {
 	s.accounts = o.Accounts
 	s.claudeExt = o.ClaudeExt
 	s.peers = o.Peers
+	s.contentPack = o.ContentPack
+	if s.peers != nil {
+		s.peers.SetContentPack(s.contentPack)
+	}
 	s.peerEditMu = &sync.Mutex{}
 	if s.f != nil {
 		s.peerEditMu = peers.MutationMutex(s.f.Paths().PeersFile())

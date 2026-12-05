@@ -16,6 +16,7 @@ import (
 	"unicode"
 
 	"github.com/blackcode-ch/tmx-go/internal/config"
+	"github.com/blackcode-ch/tmx-go/internal/contentpack"
 	"github.com/blackcode-ch/tmx-go/internal/fleet"
 	"github.com/blackcode-ch/tmx-go/internal/model"
 	"github.com/blackcode-ch/tmx-go/internal/toolbox"
@@ -145,9 +146,10 @@ type Client struct {
 	http    *http.Client
 	log     *slog.Logger
 
-	mu      sync.Mutex
-	status  map[string]Status
-	catalog atomic.Pointer[toolbox.Catalog]
+	mu          sync.Mutex
+	status      map[string]Status
+	catalog     atomic.Pointer[toolbox.Catalog]
+	contentPack atomic.Pointer[contentpack.Store]
 
 	stateMu    sync.Mutex
 	fleetState FleetState // fleetstate.go: the last state block read from a Python peer
@@ -223,6 +225,8 @@ type Refused struct {
 
 func (e Refused) Error() string { return fmt.Sprintf("refused (HTTP %d): %s", e.Status, e.Msg) }
 
+type rawReply []byte // signed envelope callers verify the exact bounded body
+
 // do sends one request with the peer's pair token (the only credential: the fleet token is
 // retired fleet-wide) and decodes a JSON answer into out. Unreachable, 5xx and unreadable
 // answers wrap fleet.ErrPeerUnreachable; 3xx/4xx are Refused.
@@ -236,6 +240,10 @@ func (c *Client) doWithToken(ctx context.Context, peer config.Peer, method, path
 
 // Only Send supplies an attested local agent; arbitrary remote relay bodies cannot.
 func (c *Client) doAttested(ctx context.Context, peer config.Peer, method, path string, body, out any, timeout time.Duration, tok, verifiedAgent string) (int, error) {
+	return c.doReplyLimited(ctx, peer, method, path, body, out, timeout, tok, verifiedAgent, maxReply)
+}
+
+func (c *Client) doReplyLimited(ctx context.Context, peer config.Peer, method, path string, body, out any, timeout time.Duration, tok, verifiedAgent string, limit int64) (int, error) {
 	if tok == "" {
 		return 0, Refused{0, "not paired with " + peer.Name + " (tmx peers import-python)"}
 	}
@@ -267,9 +275,12 @@ func (c *Client) doAttested(ctx context.Context, peer config.Peer, method, path 
 		return 0, fmt.Errorf("%w: %v", fleet.ErrPeerUnreachable, err)
 	}
 	defer res.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(res.Body, maxReply))
+	b, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
 	if err != nil {
 		return res.StatusCode, fmt.Errorf("%w: %v", fleet.ErrPeerUnreachable, err)
+	}
+	if int64(len(b)) > limit {
+		return res.StatusCode, fmt.Errorf("%w: response exceeds %d bytes", fleet.ErrPeerUnreachable, limit)
 	}
 	if res.StatusCode >= 500 {
 		return res.StatusCode, fmt.Errorf("%w: HTTP %d", fleet.ErrPeerUnreachable, res.StatusCode)
@@ -281,7 +292,9 @@ func (c *Client) doAttested(ctx context.Context, peer config.Peer, method, path 
 		_ = json.Unmarshal(b, &e)
 		return res.StatusCode, Refused{res.StatusCode, clean(e.Error, 300)}
 	}
-	if out != nil {
+	if raw, ok := out.(*rawReply); ok {
+		*raw = b
+	} else if out != nil {
 		if err := json.Unmarshal(b, out); err != nil {
 			return res.StatusCode, fmt.Errorf("%w: not JSON: %v", fleet.ErrPeerUnreachable, err)
 		}
@@ -346,14 +359,15 @@ func (c *Client) PollAll(ctx context.Context) {
 
 func (c *Client) poll(ctx context.Context, peer config.Peer) {
 	var res struct {
-		Supervisor  json.RawMessage `json:"supervisor"`
-		Host        string          `json:"host"`
-		Commit      string          `json:"commit"`
-		Version     string          `json:"version"`
-		Daemon      string          `json:"daemon"`
-		System      json.RawMessage `json:"system"`
-		Sessions    []Session       `json:"sessions"`
-		ToolboxSync bool            `json:"toolbox_sync"`
+		Supervisor          json.RawMessage `json:"supervisor"`
+		Host                string          `json:"host"`
+		Commit              string          `json:"commit"`
+		Version             string          `json:"version"`
+		Daemon              string          `json:"daemon"`
+		System              json.RawMessage `json:"system"`
+		Sessions            []Session       `json:"sessions"`
+		ToolboxSync         bool            `json:"toolbox_sync"`
+		ContentPackRevision json.RawMessage `json:"content_pack_revision"`
 	}
 	generation := c.tokens.CredentialGeneration(peer.Name)
 	_, err := c.do(ctx, peer, http.MethodGet, "/api/sessions", nil, &res, sessionTimeout)
@@ -362,6 +376,12 @@ func (c *Client) poll(ctx context.Context, peer config.Peer) {
 	}
 	if err == nil && res.ToolboxSync {
 		defer c.pollToolbox(ctx, peer, generation)
+	}
+	if err == nil && len(res.ContentPackRevision) != 0 {
+		var revision uint64
+		if json.Unmarshal(res.ContentPackRevision, &revision) == nil && revision > 0 {
+			defer c.pollContentPack(ctx, peer, generation, revision)
+		}
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()

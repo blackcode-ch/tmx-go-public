@@ -33,15 +33,16 @@ type sessionRow struct {
 }
 
 type sessionRoster struct {
-	Host        string               `json:"host"`
-	Commit      string               `json:"commit"`
-	Version     string               `json:"version"`
-	Daemon      string               `json:"daemon"`
-	Sessions    []sessionRow         `json:"sessions"`
-	Supervisor  *peers.SupervisorRef `json:"supervisor"`
-	System      peers.System         `json:"system"`
-	NextOffset  *int                 `json:"next_offset,omitempty"`
-	ToolboxSync bool                 `json:"toolbox_sync,omitempty"`
+	Host                string               `json:"host"`
+	Commit              string               `json:"commit"`
+	Version             string               `json:"version"`
+	Daemon              string               `json:"daemon"`
+	Sessions            []sessionRow         `json:"sessions"`
+	Supervisor          *peers.SupervisorRef `json:"supervisor"`
+	System              peers.System         `json:"system"`
+	NextOffset          *int                 `json:"next_offset,omitempty"`
+	ToolboxSync         bool                 `json:"toolbox_sync,omitempty"`
+	ContentPackRevision uint64               `json:"content_pack_revision,omitempty"`
 }
 
 func recentCompanionSession(a model.Agent, cutoff int64) bool {

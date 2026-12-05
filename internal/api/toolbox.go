@@ -19,6 +19,7 @@ func (s *Server) toolboxRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/toolbox", s.toolboxReaders(s.listToolbox))
 	mux.HandleFunc("GET /api/toolbox/{id}", s.toolboxReaders(s.getToolbox))
 	mux.HandleFunc("PATCH /api/toolbox/{id}", s.managers(s.setToolbox))
+	mux.HandleFunc("PUT /api/content-pack", s.ownerOnly(s.importContentPack))
 }
 
 func (s *Server) setToolbox(w http.ResponseWriter, r *http.Request) {
@@ -34,7 +35,7 @@ func (s *Server) setToolbox(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &patch) {
 		return
 	}
-	resource, err := s.catalog.Patch(r.PathValue("id"), patch)
+	resource, err := s.catalog.PatchWithBase(r.PathValue("id"), patch, s.toolboxBase())
 	if errors.Is(err, toolbox.ErrInvalidPatch) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -96,13 +97,22 @@ func (s *Server) getToolbox(w http.ResponseWriter, r *http.Request) {
 // reading.
 func (s *Server) toolboxList(r *http.Request) ([]toolbox.Resource, toolbox.Live) {
 	live := s.toolboxLive(r)
-	declared := toolbox.Seed()
+	declared := s.toolboxBase()
 	if s.catalog != nil {
-		declared = s.catalog.Effective()
+		declared = s.catalog.EffectiveWithBase(declared)
 	}
 	list := toolbox.Apply(declared, live)
 	toolbox.Sort(list)
 	return list, live
+}
+
+func (s *Server) toolboxBase() []toolbox.Resource {
+	if s.contentPack != nil {
+		if pack, ok := s.contentPack.Current(); ok && pack.Resources != nil {
+			return pack.Resources
+		}
+	}
+	return toolbox.Seed()
 }
 
 // agentUp: the agent has a process that can take mail (anything but stopped, exited, error).

@@ -194,6 +194,10 @@ func cmdDaemon(e *env, args []string) (err error) {
 			}
 		}})
 	defer rulesSvc.Close()
+	pack, err := openContentPack(paths.Home, e.cfg.ContentPackPublicKey)
+	if err != nil {
+		log.Error("open signed content pack", "err", err)
+	}
 	var accts *accounts.Service // assigned before the updater starts
 	f, err := fleet.New(fleet.Options{
 		ClaudeExt:      cext,
@@ -208,7 +212,7 @@ func cmdDaemon(e *env, args []string) (err error) {
 		Supervisor:           e.cfg.Supervisor,
 		Watch:                e.cfg.Watch,
 		FaeRuntimeContextCap: e.cfg.FaeRuntimeContextCap,
-		Store:                st, Paths: paths, Runners: runners(),
+		Store:                st, Paths: paths, Runners: runners(pack),
 		Machine: e.cfg.Machine, Version: config.Version, Workspace: e.cfg.Workspace,
 		FleetAuthorities: e.cfg.FleetAuthorities, FleetLead: e.cfg.FleetLead, Teammates: e.cfg.Teammates, AgentBypass: e.cfg.AgentBypass, AgentMachine: e.cfg.AgentMachine,
 		URL: e.cfg.URL(), ClaudeCommand: e.cfg.ClaudeCommand, HeadHarness: e.cfg.HeadHarness, UIProfile: e.cfg.UIProfile(),
@@ -468,7 +472,7 @@ func cmdDaemon(e *env, args []string) (err error) {
 	srv := api.New(api.Options{SystemWarnings: e.cfg.Warnings, Fleet: f, OwnerToken: token, Port: e.cfg.Port, TrustedHosts: e.cfg.API.TrustedHosts, PhoneLock: e.cfg.PhoneLock, LANAccess: e.cfg.API.LANAccess, Shutdown: stop, Restart: func() { restartExe = currentExe; stop() }, Gate: g, Logger: log,
 		Jobs: jobWorkers, Transfers: copies, AudioGuard: audioGuard,
 		Resources: rm, History: hist, Health: machinehealth.New(), Slots: sl, Chats: chats, P2P: node, P2PLog: netLog, Companion: comp, Uploads: ups, Updater: upd, Recorder: rec,
-		Voice: voice, Summaries: sum, RecWorker: recw, WhatsApp: wa, Accounts: accts, ClaudeExt: cext, Peers: fleetPeers,
+		Voice: voice, Summaries: sum, RecWorker: recw, WhatsApp: wa, Accounts: accts, ClaudeExt: cext, Peers: fleetPeers, ContentPack: pack,
 		SaveP2PName: func(name string) error {
 			c, err := config.Load(paths)
 			if err != nil {

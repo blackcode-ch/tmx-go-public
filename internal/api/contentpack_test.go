@@ -1,0 +1,132 @@
+package api_test
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/blackcode-ch/tmx-go/internal/api"
+	"github.com/blackcode-ch/tmx-go/internal/api/apitest"
+	"github.com/blackcode-ch/tmx-go/internal/config"
+	"github.com/blackcode-ch/tmx-go/internal/contentpack"
+	"github.com/blackcode-ch/tmx-go/internal/fleet"
+	"github.com/blackcode-ch/tmx-go/internal/peers"
+	"github.com/blackcode-ch/tmx-go/internal/toolbox"
+)
+
+func TestSignedContentPackAcrossAuthenticatedFleet(t *testing.T) {
+	public, private, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type node struct {
+		owner client
+		pc    *peers.Client
+		path  string
+	}
+	makeNode := func(name string) node {
+		d := apitest.New(t, func(o *fleet.Options) { o.Machine = name })
+		pc := peers.New(config.Config{Profile: config.ProfileProduction, Machine: name}, config.Paths{Home: d.Home}, nil)
+		path := filepath.Join(d.Home, "content-pack.json")
+		pack, err := contentpack.Open(path, public, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv := httptest.NewServer(api.New(api.Options{Fleet: d.Fleet, OwnerToken: d.OwnerToken, Peers: pc, ContentPack: pack}).Handler())
+		t.Cleanup(srv.Close)
+		return node{owner: client{t: t, base: srv.URL, token: d.OwnerToken}, pc: pc, path: path}
+	}
+	a, b := makeNode("atlas"), makeNode("bridge")
+	pair := peers.NewPairToken()
+	for _, p := range []struct {
+		local, remote node
+		name          string
+	}{{a, b, "bridge"}, {b, a, "atlas"}} {
+		p.local.pc.ReplacePeers([]config.Peer{{Name: p.name, URL: p.remote.owner.base}})
+		if _, err := p.local.pc.Tokens().Store(p.name, pair, "test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	signed := func(revision uint64, summary string) string {
+		t.Helper()
+		body, err := json.Marshal(contentpack.Payload{Schema: 1, Revision: revision, Resources: []toolbox.Resource{{
+			ID: "signed-resource", Number: 75, Name: "Signed resource", Kind: toolbox.KindTool,
+			Summary: summary, Identity: toolbox.Identity{Who: "none"},
+			Rule: toolbox.Rule{Text: "Read the using instructions."}, State: toolbox.StateWorks,
+		}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		signature := ed25519.Sign(private, append([]byte(contentpack.SignatureDomain), body...))
+		envelope, err := json.Marshal(map[string]any{"payload": json.RawMessage(body), "signature": signature})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(envelope)
+	}
+	pack1 := signed(1, "First signed declaration.")
+	const importPath = "/api/content-pack"
+	if status := peerDo(t, a.owner.base, "PUT", importPath, "bridge", pair, nil, json.RawMessage(pack1), nil); status != http.StatusForbidden {
+		t.Fatalf("peer imported pack: %d", status)
+	}
+	if status := a.owner.do("PUT", importPath, pack1, nil); status != http.StatusNoContent {
+		t.Fatalf("owner import: %d", status)
+	}
+	if status := a.owner.do("PUT", importPath, strings.Repeat(" ", contentpack.MaxEnvelopeBytes+1), nil); status != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized import: %d", status)
+	}
+	if status, _ := toolboxBody(t, a.owner.base, a.owner.token, peers.ContentPackPath); status < 400 {
+		t.Fatalf("owner bearer opened the peer endpoint: %d", status)
+	}
+	if status := peerDo(t, a.owner.base, "GET", peers.ContentPackPath, "bridge", peers.NewPairToken(), nil, nil, nil); status != http.StatusUnauthorized {
+		t.Fatalf("wrong pair token: %d", status)
+	}
+	if status := peerDo(t, a.owner.base, "GET", peers.ContentPackPath, "bridge", pair, map[string]string{peers.HeaderOnBehalf: "agent:head@bridge"}, nil, nil); status != http.StatusForbidden {
+		t.Fatalf("relayed agent read: %d", status)
+	}
+	var raw json.RawMessage
+	if status := peerDo(t, a.owner.base, "GET", peers.ContentPackPath, "bridge", pair, nil, nil, &raw); status != http.StatusOK || !bytes.Equal(raw, []byte(pack1)) {
+		t.Fatalf("peer pack read: %d, exact envelope=%v", status, bytes.Equal(raw, []byte(pack1)))
+	}
+	checkToolbox := func(n node, summary string) {
+		t.Helper()
+		var r toolbox.Resource
+		if status := n.owner.do("GET", "/api/toolbox/75", nil, &r); status != http.StatusOK ||
+			r.ID != "signed-resource" || r.Number != 75 || r.Summary != summary {
+			t.Fatalf("toolbox response %d: %+v", status, r)
+		}
+	}
+	checkToolbox(a, "First signed declaration.")
+	b.pc.PollAll(t.Context())
+	checkToolbox(b, "First signed declaration.")
+
+	pack2 := "\n" + signed(2, "Second signed declaration.") + "\n"
+	tampered := strings.Replace(pack2, "Second signed declaration.", "Tampered declaration.", 1)
+	if status := a.owner.do("PUT", importPath, tampered, nil); status != http.StatusBadRequest {
+		t.Fatalf("tampered update: %d", status)
+	}
+	checkToolbox(a, "First signed declaration.")
+	if status := a.owner.do("PUT", importPath, pack2, nil); status != http.StatusNoContent {
+		t.Fatalf("owner revision 2: %d", status)
+	}
+	if status := a.owner.do("PUT", importPath, pack1, nil); status != http.StatusBadRequest {
+		t.Fatalf("old revision replaced current: %d", status)
+	}
+	b.pc.PollAll(t.Context())
+	checkToolbox(b, "Second signed declaration.")
+	restored, err := contentpack.Open(b.path, public, nil)
+	if err != nil || restored.Revision() != 2 || !bytes.Equal(restored.Envelope(), []byte(pack2)) {
+		t.Fatalf("verified replica was not persisted: %v", err)
+	}
+	if status := a.owner.do("PATCH", "/api/toolbox/75", map[string]string{"summary": "Local fleet edit."}, nil); status != http.StatusOK {
+		t.Fatalf("edit by signed catalog number: %d", status)
+	}
+	b.pc.PollAll(t.Context())
+	checkToolbox(b, "Local fleet edit.")
+}

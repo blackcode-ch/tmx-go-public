@@ -94,6 +94,10 @@ type Config struct {
 	// decides what asks the owner (internal/fleet/guard.go); nil = on, false = Claude's prompts.
 	AgentBypass  *bool `json:"agent_bypass,omitempty"` // the Python fleet's other machines (peers.go); production only
 	AgentMachine bool  `json:"agent_machine,omitempty"`
+
+	// ContentPackPublicKey pins the fleet pack signer (base64 Ed25519 public key).
+	// Empty disables pack import and fleet synchronization.
+	ContentPackPublicKey string `json:"content_pack_public_key,omitempty"`
 }
 
 // OwnerConfig supplies names used by the manipulation detector. Empty names retain generic role matching.
