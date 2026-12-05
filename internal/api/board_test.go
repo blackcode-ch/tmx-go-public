@@ -130,3 +130,43 @@ func TestBoardRoutes(t *testing.T) {
 		t.Fatalf("board after order: %d %+v", s, b)
 	}
 }
+
+func TestMatrixPinThread(t *testing.T) {
+	d := apitest.New(t)
+	owner := client{t: t, base: d.URL, token: d.OwnerToken}
+	head := client{t: t, base: d.URL, token: d.AgentToken(t, "head")}
+	var agent model.Agent
+	if code := owner.do("POST", "/api/agents", map[string]any{"name": "pin-worker", "project_id": workerProject(t, d)}, &agent); code != 201 {
+		t.Fatal(code)
+	}
+	worker := client{t: t, base: d.URL, token: d.AgentToken(t, agent.ID)}
+	var first, second model.Thread
+	for i, thread := range []*model.Thread{&first, &second} {
+		if code := owner.do("POST", "/api/threads", map[string]any{"title": []string{"First", "Second"}[i]}, thread); code != 201 {
+			t.Fatal(code)
+		}
+	}
+	if code := owner.do("PUT", "/api/board/order", map[string][]string{"ids": {model.GeneralThread, first.ID}}, nil); code != 200 {
+		t.Fatal(code)
+	}
+	pin := "/api/matrix/threads/" + second.ID + "/pin"
+	if code := worker.do("POST", pin, nil, nil); code != 403 {
+		t.Fatalf("worker pin: %d", code)
+	}
+	for range 2 {
+		var pinned model.Thread
+		if code := head.do("POST", pin, nil, &pinned); code != 200 || pinned.ID != second.ID || pinned.Position != 1 {
+			t.Fatalf("head pin: %d %+v", code, pinned)
+		}
+	}
+	var board model.Board
+	if code := owner.do("GET", "/api/board", nil, &board); code != 200 {
+		t.Fatal(code)
+	}
+	want := []string{second.ID, model.GeneralThread, first.ID}
+	for i, id := range want {
+		if board.Threads[i].ID != id || board.Threads[i].Position != i+1 {
+			t.Fatalf("order after repeat pin: %+v", board.Threads)
+		}
+	}
+}

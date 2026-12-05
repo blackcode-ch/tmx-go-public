@@ -79,6 +79,7 @@ export const matrixApi = {
   ownerAct: (id: string, b: { act: string; note?: string }) =>
     t().request<{ thread: Thread; mailed_to?: string; mail_error?: string }>("POST", `/api/matrix/threads/${enc(id)}/owner`, b),
   /** the owner's priority order, the top first (the Board's order; agents work top-first) */
+  pin: (id: string) => t().request<Thread>("POST", `/api/matrix/threads/${enc(id)}/pin`, {}),
   setOrder: (ids: string[]) => t().request<void>("PUT", "/api/board/order", { ids }),
   /** pct (0-100, with why = where it stands) and blocker (what it waits for; "" clears it): the Board's fields */
   setState: (id: string, b: { status?: string; lifecycle?: string; why?: string; pct?: number; blocker?: string }) =>
@@ -89,7 +90,7 @@ export const matrixApi = {
 };
 
 /** The bus events after which the Matrix reloads. */
-export const MATRIX_EVENTS = new Set(["thread.updated", "thread.removed", "thread.entry", "thread.link"]);
+export const MATRIX_EVENTS = new Set(["board.changed", "thread.updated", "thread.removed", "thread.entry", "thread.link"]);
 
 export function statusLabel(th: Thread): string {
   const s = th.status ?? "active";

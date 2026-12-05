@@ -189,6 +189,35 @@ func (f *Fleet) SetThreadOrder(ids []string) error {
 	return nil
 }
 
+// PinMatrixThread raises a single thread for the owner or Head.
+func (f *Fleet) PinMatrixThread(c Caller, idOrTitle string) (model.Thread, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	r, err := f.callerRecLocked(c)
+	if err != nil {
+		return model.Thread{}, err
+	}
+	if r != nil && !isHead(r) {
+		return model.Thread{}, errf(KindForbidden, "only the owner and the head can pin threads")
+	}
+	t, err := f.threadByLocked(idOrTitle)
+	if err != nil {
+		return model.Thread{}, err
+	}
+	if t.Archived {
+		return model.Thread{}, errf(KindInvalid, "restore the archived thread before pinning it")
+	}
+	if t.Position == 1 {
+		return t, nil
+	}
+	if err := f.st.PinThread(t); err != nil {
+		return model.Thread{}, err
+	}
+	t.Position = 1
+	f.bus.Publish(model.BusEvent{Type: model.EvBoardChanged, Data: map[string]string{"order": "changed"}})
+	return t, nil
+}
+
 // orderThreads sorts threads into board order. With an owner's order: placed threads by
 // position, then the unplaced ones oldest first (new ones join at the end). Without: General
 // first, then the most recently active.

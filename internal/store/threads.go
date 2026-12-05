@@ -179,6 +179,13 @@ func (s *Store) SetThreadOrder(ids []string, now int64) error {
 	return tx.Commit()
 }
 
+// PinThread moves one thread to position 1 and shifts only the threads it passes.
+func (s *Store) PinThread(t model.Thread) error {
+	_, err := s.db.Exec(`UPDATE threads SET position = CASE WHEN id = ? THEN 1 ELSE position + 1 END
+		WHERE id = ? OR (position > 0 AND (? = 0 OR position <= ?))`, t.ID, t.ID, t.Position, t.Position)
+	return err
+}
+
 const entryCols = `id, thread_id, kind, text, link, card, by_name, by_id, at, corrects`
 
 func scanEntry(r scanner) (model.ThreadEntry, error) {

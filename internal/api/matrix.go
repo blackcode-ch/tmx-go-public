@@ -17,6 +17,7 @@ func (s *Server) matrixRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/matrix/threads/{id}/state", s.matrixState) // owner, head, the thread's owner or project lead
 	// the owner acting on a Board row (matrix_owner.go)
 	mux.HandleFunc("POST /api/matrix/threads/{id}/owner", s.ownerOnly(s.matrixOwnerAct))
+	mux.HandleFunc("POST /api/matrix/threads/{id}/pin", s.matrixPin)
 	mux.HandleFunc("GET /api/matrix/mine", gzipped(s.matrixMine))
 	mux.HandleFunc("GET /api/matrix/pivot", gzipped(s.matrixPivot)) // ?axis=
 }
@@ -33,6 +34,16 @@ func (s *Server) matrixNew(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, t)
+}
+
+func (s *Server) matrixPin(w http.ResponseWriter, r *http.Request) {
+	c, _ := caller(r)
+	t, err := s.f.PinMatrixThread(c, r.PathValue("id"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, t)
 }
 
 func (s *Server) matrixState(w http.ResponseWriter, r *http.Request) {

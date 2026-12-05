@@ -6,7 +6,7 @@
 // moved. A click on the title opens the thread's panel, as in the other views.
 import { activeToday } from "@/lib/matrix-board";
 import { useState } from "react";
-import { ChevronDown, ChevronUp, GripVertical } from "lucide-react";
+import { ChevronDown, ChevronUp, GripVertical, Pin } from "lucide-react";
 import { toast } from "sonner";
 import { ApprovalActions, ApprovalBody } from "@/components/approval";
 import { relativeTime } from "@/lib/format";
@@ -106,6 +106,18 @@ export function ThreadBoard({
       toast.error((err as Error).message || "The order was not saved.");
     }
   };
+  const pin = async (id: string) => {
+    setBusy(id);
+    try {
+      await matrixApi.pin(id);
+      setPending(null);
+      onChanged?.();
+    } catch (err) {
+      toast.error((err as Error).message || "The thread could not be pinned.");
+    } finally {
+      setBusy(null);
+    }
+  };
   const today = activeToday(cards, now);
   const earlier = doneEarlier(cards, now);
   const count = (g: BoardGroup) => sections.find((s) => s.group === g)?.rows.length ?? 0;
@@ -196,6 +208,9 @@ export function ThreadBoard({
                       {/* his order is the priority: drag the row (computer), or the handle up / down (phone too) */}
                       {sortable && (
                         <span className="flex shrink-0 items-center self-center text-muted-foreground" data-board-handle>
+                          <button type="button" disabled={busy !== null || t.position === 1} onClick={() => void pin(t.id)} aria-label={`Pin "${t.title}" to top`} className="rounded p-1 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-30">
+                            <Pin className="size-4" />
+                          </button>
                           <GripVertical aria-hidden className="hidden size-4 cursor-grab md:block" />
                           <button type="button" disabled={at === 0} onClick={() => void move(groupIds, t.id, "up")} aria-label={`Move "${t.title}" up`} className="rounded p-1 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-30">
                             <ChevronUp className="size-4" />
