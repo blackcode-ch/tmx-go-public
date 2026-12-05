@@ -62,6 +62,16 @@ type parser struct {
 	pending map[string]pendingReq // approval id (the request id's JSON) -> request
 	items   map[string]wireItem   // started items by id (context for approvals)
 	queued  []string              // user turns sent before the thread was ready
+	mail    *mailTurn
+}
+
+// mailTurn binds one Fleet batch to its app-server request and native turn.
+// User item notifications can arrive before the JSON-RPC response supplies the turn ID.
+type mailTurn struct {
+	ids               []string
+	requestID, turnID string
+	text              string
+	seen, finished    map[string]bool
 }
 
 // out collects what one line produced.
@@ -169,13 +179,14 @@ func (p *parser) response(o *out, m wireMsg) {
 		if len(p.queued) > 0 {
 			text := strings.Join(p.queued, "\n\n")
 			p.queued = nil
-			o.replies = append(o.replies, p.turnStart(text))
+			o.replies = append(o.replies, p.startInput(text))
 			p.busy = true
 			p.workingOrWaiting(o)
 		} else if !p.busy {
 			p.setState(o, model.StateIdle)
 		}
 	default:
+		p.mailResponse(o, id, m)
 		if m.Error != nil && strings.HasPrefix(id, "turn-") {
 			o.entry(model.TimelineEntry{Kind: model.EntryError, IsError: true, Text: "codex did not take the message: " + m.Error.Message})
 			p.busy = false
@@ -212,6 +223,15 @@ func (p *parser) turnStart(text string) []byte {
 	return request("turn-"+p.nextID(), "turn/start", map[string]any{"threadId": p.threadID, "input": textInput(text)})
 }
 
+func (p *parser) startInput(text string) []byte {
+	if p.mail == nil || p.mail.requestID != "" {
+		return p.turnStart(text)
+	}
+	p.mail.requestID = "turn-" + p.nextID()
+	p.mail.text = text
+	return request(p.mail.requestID, "turn/start", map[string]any{"threadId": p.threadID, "input": textInput(text)})
+}
+
 // send starts a user turn, or queues it until the thread exists. While a turn runs, codex
 // adds the input to it (turn/start steers an active turn).
 func (p *parser) send(o *out, text string) {
@@ -222,7 +242,7 @@ func (p *parser) send(o *out, text string) {
 	}
 	p.busy = true
 	p.workingOrWaiting(o)
-	o.replies = append(o.replies, p.turnStart(text))
+	o.replies = append(o.replies, p.startInput(text))
 }
 
 func (p *parser) notification(o *out, m wireMsg) {
@@ -239,10 +259,16 @@ func (p *parser) notification(o *out, m wireMsg) {
 	case "item/completed":
 		var n wireItemNote
 		_ = json.Unmarshal(m.Params, &n)
+		p.mailItem(o, n)
 		p.itemCompleted(o, n.Item)
 	case "turn/completed":
 		var n wireTurnNote
 		_ = json.Unmarshal(m.Params, &n)
+		if p.mail != nil && p.mail.requestID != "" && n.ThreadID == p.threadID && n.Turn.ID != "" {
+			p.mail.observeItems(n.Turn)
+			p.mail.finished[n.Turn.ID] = true
+			p.resolveMail(o)
+		}
 		p.turnCompleted(o, n.Turn)
 	case "thread/tokenUsage/updated":
 		var n struct {
