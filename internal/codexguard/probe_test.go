@@ -2,10 +2,39 @@ package codexguard
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 )
+
+func TestEffectiveProbeRetriesMissingResponseOnly(t *testing.T) {
+	mismatch := errors.New("managed policy mismatch")
+	for _, tc := range []struct {
+		name          string
+		first, second error
+		want          error
+		calls         int
+	}{
+		{"transient", errConfigResponseMissing, nil, nil, 2},
+		{"still missing", errConfigResponseMissing, errConfigResponseMissing, errConfigResponseMissing, 2},
+		{"mismatch", mismatch, nil, mismatch, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			err := retryEffectiveProbe(context.Background(), func() error {
+				calls++
+				if calls == 1 {
+					return tc.first
+				}
+				return tc.second
+			})
+			if !errors.Is(err, tc.want) || calls != tc.calls {
+				t.Fatalf("probe calls=%d err=%v, want %d %v", calls, err, tc.calls, tc.want)
+			}
+		})
+	}
+}
 
 // Explicit opt-in: config inspection only, no authentication or model turn.
 func TestLiveCodexConfigLayers(t *testing.T) {

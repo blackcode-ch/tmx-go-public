@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/blackcode-ch/tmx-go/internal/hiddenexec"
@@ -14,6 +16,23 @@ import (
 // model turn. Terminal launches use this before opening their TUI; chat performs
 // the same check on its existing app-server connection before thread/start.
 func ProbeEffective(ctx context.Context, exe string, args, env []string, cwd, tmx string, managed ...ManagedConfig) error {
+	return retryEffectiveProbe(ctx, func() error {
+		return probeEffectiveOnce(ctx, exe, args, env, cwd, tmx, managed...)
+	})
+}
+
+var errConfigResponseMissing = errors.New("Codex app-server did not return config/read")
+
+func retryEffectiveProbe(ctx context.Context, probe func() error) error {
+	err := probe()
+	if errors.Is(err, errConfigResponseMissing) && ctx.Err() == nil {
+		slog.Default().Warn("retrying Codex config/read after incomplete startup response")
+		err = probe()
+	}
+	return err
+}
+
+func probeEffectiveOnce(ctx context.Context, exe string, args, env []string, cwd, tmx string, managed ...ManagedConfig) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	cmd := hiddenexec.Command(exe, args...)
@@ -53,5 +72,11 @@ func ProbeEffective(ctx context.Context, exe string, args, env []string, cwd, tm
 			return ValidateEffective(response.Result, tmx, managed...)
 		}
 	}
-	return fmt.Errorf("Codex effective configuration could not be verified; launch refused")
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("%w: %v", errConfigResponseMissing, err)
+	}
+	if err := scan.Err(); err != nil {
+		return fmt.Errorf("%w: %v", errConfigResponseMissing, err)
+	}
+	return errConfigResponseMissing
 }
