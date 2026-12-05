@@ -452,7 +452,7 @@ func (f *Fleet) tryDeliver(id string) {
 	}
 	// An urgent non-owner message can use the same working terminal path as
 	// ordinary agent mail. Owner turns and startup/menu waits keep their gates.
-	workingTerminalAgentMail := terminal && r.a.State == model.StateWorking && msgs[0].From != model.Owner
+	workingTerminalAgentMail := terminal && r.a.State == model.StateWorking && agentUrgent(msgs[0])
 	if priorityMail(msgs[0]) && r.a.State != model.StateIdle && !workingTerminalAgentMail {
 		f.mu.Unlock()
 		return
@@ -511,6 +511,10 @@ func (f *Fleet) tryDeliver(id string) {
 
 func priorityMail(m model.Message) bool {
 	return m.Urgent || m.From == model.Owner || strings.HasPrefix(m.From, PeerPrefix+PeerOperator+"@")
+}
+
+func agentUrgent(m model.Message) bool {
+	return m.Urgent && m.From != model.Owner && !strings.HasPrefix(m.From, PeerPrefix+PeerOperator+"@")
 }
 
 // mailLineLocked formats one message for delivery: tmx's label "[message from <name> (<level>)]"
