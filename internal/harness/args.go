@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -9,7 +10,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
+	"github.com/blackcode-ch/tmx-go/internal/hiddenexec"
 	"github.com/blackcode-ch/tmx-go/internal/model"
 	"github.com/blackcode-ch/tmx-go/internal/runner"
 	"github.com/blackcode-ch/tmx-go/internal/runner/claude"
@@ -43,6 +46,7 @@ func TerminalCommand(spec runner.Spec) (Command, error) {
 		// box read as a human's draft and held mail for hours (v2, 9 Oct).
 		c.Env = []string{"DISABLE_AUTOUPDATER=1", "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false"}
 	case model.HarnessCodex:
+		spec.Command = path
 		if spec.SessionID != "" {
 			c.Args = append(c.Args, "resume", spec.SessionID)
 		} else {
@@ -210,7 +214,7 @@ func CodexArgs(spec runner.Spec, launchID string) []string {
 	if instr != "" { // persisted as a developer message in the rollout
 		args = append(args, "-c", "developer_instructions="+tomlString(instr))
 	}
-	args = append(args, codexMCPArgs(spec.MCP, spec.CodexGuardHome == "")...)
+	args = append(args, codexMCPArgs(spec)...)
 	args = append(args, codexAgentMachineMCPArgs(spec)...)
 	return args
 }
@@ -225,9 +229,7 @@ func codexAgentMachineMCPArgs(spec runner.Spec) []string {
 // CodexMCPArgs configures the tmx MCP server. Its secrets (the agent token) never go on the
 // command line, which every process listing shows: Codex forwards them from its own
 // environment by name (env_vars).
-func CodexMCPArgs(m *runner.MCPServer) []string { return codexMCPArgs(m, true) }
-
-func codexMCPArgs(m *runner.MCPServer, disableLegacy bool) []string {
+func CodexMCPArgs(m *runner.MCPServer) []string {
 	if m == nil {
 		return nil
 	}
@@ -239,9 +241,6 @@ func codexMCPArgs(m *runner.MCPServer, disableLegacy bool) []string {
 		"-c", "mcp_servers.tmxg.command=" + tomlString(m.Command),
 		"-c", "mcp_servers.tmxg.args=[" + strings.Join(quoted, ", ") + "]",
 	}
-	if disableLegacy {
-		args = append([]string{"-c", "mcp_servers.tmx.enabled=false"}, args...)
-	}
 	if len(m.EnvKeys) > 0 {
 		keys := make([]string, len(m.EnvKeys))
 		for i, k := range m.EnvKeys {
@@ -250,6 +249,37 @@ func codexMCPArgs(m *runner.MCPServer, disableLegacy bool) []string {
 		args = append(args, "-c", "mcp_servers.tmxg.env_vars=["+strings.Join(keys, ", ")+"]")
 	}
 	return args
+}
+
+func codexMCPArgs(spec runner.Spec) []string {
+	args := CodexMCPArgs(spec.MCP)
+	if spec.MCP != nil && spec.CodexGuardHome == "" && codexHasLegacyMCP(spec) {
+		args = append(args, "-c", "mcp_servers.tmx.enabled=false")
+	}
+	return args
+}
+
+func codexHasLegacyMCP(spec runner.Spec) bool {
+	executable, err := LookPath(model.HarnessCodex, spec.Command)
+	if err != nil {
+		return false
+	}
+	// Codex applies trust and all config layers itself. A dotted enabled override
+	// with no existing transport creates an invalid server on Codex 0.171.
+	// `mcp get` loads config without starting the server. On a failed lookup,
+	// preserve the normal launch so Codex can report its own config errors.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	executable, args := winshim.Apply(executable, []string{"mcp", "get", "tmx", "--json"})
+	cmd := hiddenexec.CommandContext(ctx, executable, args...)
+	cmd.Dir = spec.Cwd
+	cmd.Env = claude.MergeEnv(claude.BaseEnv(), spec.Env...)
+	cmd.WaitDelay = 500 * time.Millisecond
+	output, err := cmd.Output()
+	var response struct {
+		Name string `json:"name"`
+	}
+	return err == nil && json.Unmarshal(output, &response) == nil && response.Name == "tmx"
 }
 
 // codexGOOS is runtime.GOOS; tests set it to check another platform's policy.
@@ -391,7 +421,7 @@ func CodexAppServerArgs(spec runner.Spec) []string {
 	}
 	args = append(args, "-c", "sandbox_mode="+tomlString(sandbox), "-c", "approval_policy="+tomlString(approval))
 	args = append(args, CodexSandboxArgs(spec)...)
-	args = append(args, codexMCPArgs(spec.MCP, spec.CodexGuardHome == "")...)
+	args = append(args, codexMCPArgs(spec)...)
 	args = append(args, codexAgentMachineMCPArgs(spec)...)
 	// The support installer explicitly authorizes chat on the assigned owner DM.
 	// Go MCP still enforces agent/chat membership; no command approval changes.
