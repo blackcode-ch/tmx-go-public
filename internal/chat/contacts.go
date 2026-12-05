@@ -376,6 +376,7 @@ func (s *Service) RemoveContact(peer string) error {
 	if dm, err := s.st.GetChat(dmID); err == nil && dm.Status == model.ChatActive {
 		dm.Status, dm.UpdatedAt = model.ChatRemoved, model.Now()
 		_ = s.st.PutChat(dm)
+		s.removeChatPartials(dmID, "")
 		note := "You removed this contact. Their tmx can no longer reach yours."
 		if shared {
 			note = "You removed this contact. You are still in a group together, so their tmx can reach yours there until one of you leaves it."

@@ -473,7 +473,9 @@ func (s *Service) fetchOne(f model.ChatFile) {
 	ch, err := s.st.GetChat(f.ChatID)
 	var sources []string
 	if err == nil && ch.Status == model.ChatActive {
-		if f.Sender != self && f.Sender != model.ChatMe {
+		_, authorIsMember := s.memberLocked(ch.ID, f.Sender)
+		if f.Sender != self && f.Sender != model.ChatMe &&
+			((ch.Kind == model.ChatDM && ch.PeerID == f.Sender) || authorIsMember) {
 			sources = append(sources, f.Sender)
 		}
 		if ch.Kind == model.ChatGroup {
@@ -535,19 +537,28 @@ func (s *Service) fetchFrom(f model.ChatFile, peer string) (bool, string) {
 	if s.o.Jobs != nil {
 		return s.fetchGoverned(f, peer)
 	}
-	dir := s.fileDir(f.ChatID, f.ID)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return false, "unreachable"
+	s.mu.Lock()
+	if !s.fileSourceAllowedLocked(f.ChatID, peer) {
+		s.mu.Unlock()
+		return false, "revoked"
 	}
-	tmp, err := os.CreateTemp(dir, ".part-*")
+	part, err := s.openFilePartial(f, peer)
+	s.mu.Unlock()
 	if err != nil {
 		return false, "unreachable"
 	}
-	defer os.Remove(tmp.Name())
+	tmp := part.file
+	keep := false
+	defer func() {
+		if !keep {
+			_ = os.Remove(tmp.Name())
+		}
+	}()
 	h := sha256.New()
 	ctx, cancel := context.WithTimeout(s.ctx, fetchTimeout)
-	n, err := s.node.Fetch(ctx, peer, f.ChatID, f.ID, io.MultiWriter(tmp, h), f.Size)
+	err = s.streamFilePartial(ctx, f, peer, part, h)
 	cancel()
+	keep = s.keepFilePartial(f, peer, part, err)
 	if cerr := tmp.Close(); err == nil {
 		err = cerr
 	}
@@ -556,14 +567,21 @@ func (s *Service) fetchFrom(f model.ChatFile, peer string) (bool, string) {
 		return false, "no file"
 	case errors.Is(err, p2p.ErrTooBig):
 		return false, "too big"
+	case errors.Is(err, io.ErrUnexpectedEOF):
+		return false, "damaged"
 	case err != nil:
 		return false, "unreachable"
-	case n != f.Size || hex.EncodeToString(h.Sum(nil)) != f.SHA256:
-		s.log.Warn("chat: file arrived damaged", "chat", f.ChatID, "file", f.ID, "from", peer, "bytes", n)
+	case hex.EncodeToString(h.Sum(nil)) != f.SHA256:
+		s.log.Warn("chat: file arrived damaged", "chat", f.ChatID, "file", f.ID, "from", peer)
 		return false, "damaged"
 	}
 	if err := validateStoredFile(f.Name, tmp.Name()); err != nil {
 		return false, "blocked type"
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.fileSourceAllowedLocked(f.ChatID, peer) {
+		return false, "revoked"
 	}
 	if err := os.Rename(tmp.Name(), s.filePath(f)); err != nil {
 		return false, "unreachable"
@@ -572,6 +590,7 @@ func (s *Service) fetchFrom(f model.ChatFile, peer string) (bool, string) {
 }
 
 func (s *Service) finishFile(f model.ChatFile, st model.ChatFileState, why string) {
+	s.removeFilePartials(f)
 	f.State, f.Error, f.NextAt = st, why, 0
 	if st == model.ChatFileReady {
 		s.log.Info("chat file received", "name", f.Name, "size", f.Size, "sha256", f.SHA256)

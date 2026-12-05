@@ -34,6 +34,7 @@ func (s *Service) fetchGoverned(f model.ChatFile, peer string) (bool, string) {
 	// comes from the authenticated chat membership path, never agent-supplied jobs.
 	identity := jobs.Identity{Caller: "chat-peer:" + peer, Owner: model.Owner, Key: "download/" + f.ChatID + "/" + f.ID}
 	var tmp *os.File
+	var keepPartial atomic.Bool
 	var blockedType atomic.Bool
 	task := jobs.AuditTask{
 		Peer: peer, Chat: f.ChatID,
@@ -42,15 +43,17 @@ func (s *Service) fetchGoverned(f model.ChatFile, peer string) (bool, string) {
 			if err := s.ctx.Err(); err != nil {
 				return nil, err
 			}
-			dir := s.fileDir(f.ChatID, f.ID)
-			if err := os.MkdirAll(dir, 0700); err != nil {
-				return nil, err
+			s.mu.Lock()
+			if !s.fileSourceAllowedLocked(f.ChatID, peer) {
+				s.mu.Unlock()
+				return nil, jobs.ErrForbidden
 			}
-			var err error
-			tmp, err = os.CreateTemp(dir, ".part-*")
+			part, err := s.openFilePartial(f, peer)
+			s.mu.Unlock()
 			if err != nil {
 				return nil, err
 			}
+			tmp = part.file
 			ctx, cancel := context.WithTimeout(jobctx, fetchTimeout)
 			pr, pw := io.Pipe()
 			done := make(chan struct{})
@@ -61,14 +64,10 @@ func (s *Service) fetchGoverned(f model.ChatFile, peer string) (bool, string) {
 						pw.CloseWithError(errors.New("fetch worker panic"))
 					}
 				}()
-				// One pass: the network's existing 64 KiB chunks write to disk and then
-				// block behind the hash worker. The pipe adds no unbounded byte queue.
-				n, err := s.node.Fetch(ctx, peer, f.ChatID, f.ID, io.MultiWriter(tmp, pw), f.Size)
-				if errors.Is(err, p2p.ErrUnreachable) || errors.Is(err, p2p.ErrNoFile) {
+				err := s.streamFilePartial(ctx, f, peer, part, pw)
+				keepPartial.Store((jobctx.Err() == nil || s.ctx.Err() != nil) && s.keepFilePartial(f, peer, part, err))
+				if retryFilePartial(err) || errors.Is(err, p2p.ErrNoFile) || errors.Is(err, p2p.ErrResumeUnsupported) {
 					err = jobs.ErrDeferred
-				}
-				if err == nil && n != f.Size {
-					err = io.ErrUnexpectedEOF
 				}
 				pw.CloseWithError(err)
 			}()
@@ -83,18 +82,8 @@ func (s *Service) fetchGoverned(f model.ChatFile, peer string) (bool, string) {
 			// this short final metadata transition.
 			s.mu.Lock()
 			defer s.mu.Unlock()
-			ch, err := s.st.GetChat(f.ChatID)
-			if err != nil || ch.Status != model.ChatActive {
+			if !s.fileSourceAllowedLocked(f.ChatID, peer) {
 				return jobs.ErrForbidden
-			}
-			if ch.Kind == model.ChatDM {
-				if ch.PeerID != peer {
-					return jobs.ErrForbidden
-				}
-			} else {
-				if _, ok := s.memberLocked(ch.ID, peer); !ok {
-					return jobs.ErrForbidden
-				}
 			}
 			// This only places inert chat bytes. Existing sender/member and serving
 			// authorization is unchanged; no approval or execution authority is granted.
@@ -107,7 +96,9 @@ func (s *Service) fetchGoverned(f model.ChatFile, peer string) (bool, string) {
 		Cleanup: func() {
 			if tmp != nil {
 				tmp.Close()
-				os.Remove(tmp.Name())
+				if !keepPartial.Load() {
+					os.Remove(tmp.Name())
+				}
 			}
 		},
 	}

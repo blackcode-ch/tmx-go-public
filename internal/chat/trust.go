@@ -101,6 +101,7 @@ func (s *Service) retrustLocked() {
 // messages among it wait for one receipt fewer (the peer left the group), or fail when
 // fail is set (we are out of the group).
 func (s *Service) dropQueuedLocked(chatID, peer string, fail bool) {
+	s.removeChatPartials(chatID, peer)
 	items, err := s.st.TakeChatOutbox(chatID, peer)
 	if err != nil {
 		s.log.Error("chat: outbox", "err", err)

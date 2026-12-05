@@ -26,6 +26,97 @@ func chatJobs(t *testing.T) *jobs.Manager {
 	t.Cleanup(m.Close)
 	return m
 }
+
+type interruptedRangeNode struct {
+	p2p.Node
+	data  []byte
+	calls chan int64
+}
+
+func (n *interruptedRangeNode) FetchFrom(_ context.Context, _, _, _ string, w io.Writer, offset, _ int64) (int64, error) {
+	n.calls <- offset
+	if offset == 0 {
+		written, err := w.Write(n.data[:64<<10])
+		if err != nil {
+			return int64(written), err
+		}
+		return int64(written), p2p.ErrUnreachable
+	}
+	written, err := w.Write(n.data[offset:])
+	return int64(written), err
+}
+
+func TestChatDownloadResumesAndVerifiesWholeFile(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		governed bool
+		corrupt  bool
+	}{{name: "ungoverned"}, {name: "governed", governed: true}, {name: "corrupt prefix", governed: true, corrupt: true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			net := p2ptest.NewNetwork()
+			alex := newSide(t, net, "alex")
+			data := bytes.Repeat([]byte("verified payload\n"), 12000)
+			calls := make(chan int64, 4)
+			bo := newSide(t, net, "bo", func(o *Options) {
+				o.Node = &interruptedRangeNode{Node: o.Node, data: data, calls: calls}
+				if tc.governed {
+					o.Jobs = chatJobs(t)
+				}
+			})
+			id := pairDM(t, alex, bo)
+			up, err := alex.svc.Upload(id, "resume.txt", "", data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := alex.svc.SendWith(owner, id, SendRequest{Files: []string{up.ID}}); err != nil {
+				t.Fatal(err)
+			}
+			eventually(t, "failed fetch scheduled for retry", func() bool {
+				f, _ := bo.st.GetChatFile(id, up.ID)
+				return f.Tries > 0
+			})
+			part := filepath.Join(bo.svc.fileDir(id, up.ID), resumeFileName(alex.node.ID()))
+			if got, err := os.ReadFile(part); err != nil || !bytes.Equal(got, data[:64<<10]) {
+				t.Fatalf("checkpoint mismatch: %v", err)
+			}
+			if tc.corrupt {
+				corrupt := append([]byte(nil), data[:64<<10]...)
+				corrupt[0] ^= 1
+				if err := os.WriteFile(part, corrupt, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			bo.svc.peerOnlineForFiles(alex.node.ID())
+			eventually(t, "resumed download finished", func() bool {
+				f, _ := bo.st.GetChatFile(id, up.ID)
+				if tc.corrupt {
+					return f.Tries >= 2
+				}
+				return f.State == model.ChatFileReady
+			})
+			if first, second := <-calls, <-calls; first != 0 || second != 64<<10 {
+				t.Fatalf("requested offsets %d, %d", first, second)
+			}
+			f, _ := bo.st.GetChatFile(id, up.ID)
+			if tc.corrupt {
+				if f.State == model.ChatFileReady {
+					t.Fatal("a file with a corrupt retained prefix was marked ready")
+				}
+				if _, err := os.Stat(bo.svc.filePath(f)); !os.IsNotExist(err) {
+					t.Fatalf("corrupt download was placed: %v", err)
+				}
+				return
+			}
+			if got, err := os.ReadFile(bo.svc.filePath(f)); err != nil || !bytes.Equal(got, data) {
+				t.Fatalf("resume produced wrong content: %v", err)
+			}
+			if _, err := os.Stat(part); !os.IsNotExist(err) {
+				t.Fatalf("checkpoint still exists: %v", err)
+			}
+		})
+	}
+}
+
 func TestGovernedChatDownloadWaitsOutsideChatLock(t *testing.T) {
 	m := chatJobs(t)
 	n := p2ptest.NewNetwork()
