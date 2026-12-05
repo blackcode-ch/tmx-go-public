@@ -334,7 +334,7 @@ func (f *Fleet) deliverOwner(m model.Message) {
 		return
 	}
 	r.mailHandoff = true
-	defer f.finishMailHandoff(r)
+	defer f.finishMailHandoff(r, r.proc)
 	if isHead(r) {
 		r.ownerMailTurn = r.proc
 	}
@@ -443,7 +443,9 @@ func (f *Fleet) tryDeliver(id string) {
 		}
 		err = interrupt()
 		f.mu.Lock()
-		r.mailHandoff = false
+		if r.proc == proc {
+			r.mailHandoff = false
+		}
 		ready := r.proc == proc && ownerTurnReady(r)
 		if err != nil && r.ownerMailInterrupt == proc {
 			r.ownerMailInterrupt = nil
@@ -505,7 +507,7 @@ func (f *Fleet) tryDeliver(id string) {
 		return
 	}
 	r.mailHandoff = true
-	defer f.finishMailHandoff(r)
+	defer f.finishMailHandoff(r, r.proc)
 	r.a.State = model.StateWorking
 	f.saveAgentLocked(r)
 	proc := r.proc
@@ -731,8 +733,12 @@ func (f *Fleet) mailReceiptLocked(to string, ids []string, receipt string) {
 
 // A claim is durable before runner.Send returns. Keep later claims behind that
 // handoff, without holding Fleet.mu over a possibly blocking process write.
-func (f *Fleet) finishMailHandoff(r *agentRec) {
+func (f *Fleet) finishMailHandoff(r *agentRec, proc runner.Process) {
 	f.mu.Lock()
+	if r.proc != proc {
+		f.mu.Unlock()
+		return
+	}
 	r.mailHandoff = false
 	id := r.a.ID
 	f.mu.Unlock()

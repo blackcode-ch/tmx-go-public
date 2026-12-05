@@ -3,7 +3,9 @@ package config
 // WatchConfig is config.json "watch": what the fleet's watch tells the head (DESIGN.md "Watch").
 // Zero fields take the defaults; nil = everything at its default (on).
 type WatchConfig struct {
-	Enabled *bool `json:"enabled,omitempty"` // nil = on
+	// StallSeconds overrides the ten-minute working-silence threshold by harness.
+	StallSeconds map[string]int `json:"stall_seconds,omitempty"`
+	Enabled      *bool          `json:"enabled,omitempty"` // nil = on
 	// DigestMinutes: at most one digest to the head in this many minutes (30). Urgent items
 	// (disk under its reserve, memory critical, a crash loop, several agents dead at once) are
 	// told at once, once per episode.

@@ -360,6 +360,9 @@ func newProcess(c conduit, l launch, spec runner.Spec, guardLease *codexguard.Le
 // Detach leaves a hosted program running and ends this process's view of it (a daemon
 // restart): its events close without EvExit. A program in the daemon's own pty cannot be
 // detached (false).
+// Retire closes the endpoint of a positively identified dead child.
+func (p *process) Retire() { _ = p.c.Close() }
+
 func (p *process) Detach() bool {
 	if _, ok := p.c.(*host.Conn); !ok {
 		return false

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -202,6 +203,17 @@ func (r chatRunner) Reattach(ctx context.Context, spec runner.Spec) (runner.Proc
 // Detach leaves a hosted claude running and ends this process's view of it (a daemon
 // restart): its events close without EvExit, and the next daemon gets the handover. Claude
 // as the daemon's own child cannot be detached (false).
+func (p *process) Retire() {
+	switch c := p.c.(type) {
+	case hostPipes:
+		_ = c.Close()
+	case *localPipes:
+		if out, ok := c.stdout.(io.Closer); ok {
+			_ = out.Close()
+		}
+		_ = c.CloseInput()
+	}
+}
 func (p *process) Detach() bool {
 	hp, ok := p.c.(hostPipes)
 	if !ok {

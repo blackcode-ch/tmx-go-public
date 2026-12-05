@@ -292,7 +292,17 @@ func (f *Fleet) bootOrderLocked(ids []string) []string {
 	sort.SliceStable(ids, func(i, j int) bool {
 		qi := f.agents[ids[i]].a.State == model.StateQueued
 		qj := f.agents[ids[j]].a.State == model.StateQueued
-		return !qi && qj
+		if qi != qj {
+			return !qi
+		}
+		a, b := f.agents[ids[i]].a, f.agents[ids[j]].a
+		if qi && a.QueuePos != b.QueuePos {
+			return a.QueuePos < b.QueuePos
+		}
+		if a.Level == b.Level {
+			return false
+		}
+		return a.Level == model.LevelHead || (a.Level == model.LevelLead && b.Level == model.LevelWorker)
 	})
 	return ids
 }

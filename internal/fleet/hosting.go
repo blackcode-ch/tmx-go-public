@@ -225,7 +225,7 @@ func (f *Fleet) reattachModeLocked(ctx context.Context, r *agentRec, ext extServ
 	r.a.Desired, r.a.State, r.a.Error = "running", model.StateStarting, ""
 	r.updateActivity, r.updateIdleAt = time.Now(), time.Time{}
 	r.updateTurnActivity = r.updateActivity
-	r.a.PID = proc.PID()
+	r.bindProcess(proc)
 	f.appendLocked(r, model.TimelineEntry{Kind: model.EntrySystem, Text: "still running: reattached after the daemon restarted"})
 	f.saveAgentLocked(r)
 	done := r.done

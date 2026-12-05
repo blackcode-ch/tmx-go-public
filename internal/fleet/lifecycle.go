@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/blackcode-ch/tmx-go/internal/sysinfo"
 	"os"
 	"path/filepath"
 	"slices"
@@ -97,6 +98,11 @@ func (f *Fleet) RestartAgentWith(c Caller, idOrName string, o RestartOptions) (m
 	f.stopProcessChecked(f.ctx, id, true, true, nil)
 	f.mu.Lock()
 	r := f.agents[id]
+	if r != nil && r.stopping && r.proc != nil {
+		pid := r.a.PID
+		f.mu.Unlock()
+		return model.Agent{}, errf(KindConflict, "restart could not stop the previous harness PID %d", pid)
+	}
 	if r != nil && (r.hostUnknown || r.hostStopping) {
 		why := r.a.Error
 		f.mu.Unlock()
@@ -272,6 +278,10 @@ func (f *Fleet) startAgentOpts(id, prompt string, o startOpts) error {
 		f.mu.Unlock()
 		return errf(KindConflict, "the daemon is shutting down")
 	}
+	if o.reattach && r.a.Desired != "running" {
+		f.mu.Unlock()
+		return nil
+	}
 	if o.wakeForMail && !f.shelvedMailReadyLocked(r) {
 		f.mu.Unlock()
 		return nil
@@ -309,6 +319,7 @@ func (f *Fleet) startAgentOpts(id, prompt string, o startOpts) error {
 	wasShelved, wasDone := r.a.ShelvedAt, r.a.DoneAt
 	if o.deliberate {
 		r.recovery.cancel(true)
+		r.stallRestarted = false
 		r.a.ShelvedAt, r.a.DoneAt = 0, 0
 	}
 	if queued, err := f.admitLocked(r, o, prompt); queued || err != nil {
@@ -376,7 +387,7 @@ func (f *Fleet) startAgentOpts(id, prompt string, o startOpts) error {
 	r.proc, r.done = proc, make(chan struct{})
 	r.procStarted = model.Now()
 	r.instructionsDue = r.sessionConfirmed // a resumed conversation: see instructionsLocked
-	r.a.PID = proc.PID()
+	r.bindProcess(proc)
 	f.saveAgentLocked(r)
 	done := r.done
 	stopNow := r.a.Desired == "stopped" // a stop came in while starting
@@ -424,7 +435,7 @@ func (f *Fleet) stopProcessChecked(ctx context.Context, id string, keepDesired, 
 	f.beforeStopLocked(r)
 	f.stopHoldsLocked(id) // guard.go: a hook waiting on a hold would keep the harness from exiting
 	// Serialize ownership transfers with stop. This also covers already-exited agents.
-	f.processes.StopOwner(id)
+	f.processes.CancelOwner(id)
 	proc, done := r.proc, r.done
 	if proc == nil {
 		if r.hostUnknown && stopUnknown {
@@ -447,21 +458,93 @@ func (f *Fleet) stopProcessChecked(ctx context.Context, id string, keepDesired, 
 		return
 	}
 	r.stopping = true
+	if r.deadPID() {
+		f.retireDeadLocked(r)
+		f.mu.Unlock()
+		return
+	}
 	f.saveAgentLocked(r)
+	pid, start := r.a.PID, r.pidStart
+	f.mu.Unlock()
+	f.stopAndObserve(ctx, r, proc, done, pid, start)
+}
+
+func (f *Fleet) stopAndObserve(ctx context.Context, r *agentRec, proc runner.Process, done <-chan struct{}, pid int, start int64) {
+	f.mu.Lock()
+	id := r.a.ID
 	f.mu.Unlock()
 
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopGrace)
 	defer cancel()
-	if err := proc.Stop(sctx); err != nil {
-		f.log.Warn("stop agent", "agent", id, "err", err)
+	// A runner can be blocked inside Stop itself (including a pipe write).
+	// Observe its recorded process independently while the runner unwinds.
+	var reap func() error
+	if start > 0 {
+		reap, _ = sysinfo.PinStopTree(pid, start)
 	}
-	select {
-	case <-done:
-	case <-time.After(stopWaitMax):
-		f.log.Warn("agent event loop did not end after stop", "agent", id)
+	if reap != nil {
+		defer reap()
 	}
-	// Confirmed exit cleanup runs in handleExit under mu. A timed-out Stop
-	// must not delete credentials from a still-running or replacement process.
+	force := sctx.Done()
+	stopped := make(chan error, 1)
+	go func() { stopped <- proc.Stop(sctx) }()
+	poll := time.NewTicker(200 * time.Millisecond)
+	defer poll.Stop()
+	deadline := time.NewTimer(stopGrace + stopWaitMax)
+	defer deadline.Stop()
+	for {
+		select {
+		case <-done:
+			return
+		case err := <-stopped:
+			if err != nil {
+				f.log.Warn("stop agent", "agent", id, "err", err)
+			}
+			stopped = nil
+		case <-poll.C:
+			f.mu.Lock()
+			if r.proc != proc {
+				f.mu.Unlock()
+				return
+			}
+			if r.deadPID() {
+				f.retireDeadLocked(r)
+				f.mu.Unlock()
+				return
+			}
+			f.mu.Unlock()
+		case <-force:
+			force = nil
+			if reap != nil {
+				if err := reap(); err != nil {
+					f.log.Warn("force-reap harness tree", "agent", id, "err", err)
+				}
+			} else if start > 0 {
+				if err := sysinfo.KillExact(sysinfo.Proc{PID: pid, Start: start}); err != nil {
+					f.log.Warn("force-reap harness", "agent", id, "err", err)
+				}
+			}
+			f.mu.Lock()
+			if r.proc == proc && r.stallHandled {
+				f.livenessAlertLocked(fmt.Sprintf("%s: Stop exceeded %s on PID %d (start %d); forced OS cleanup", r.a.Name, stopGrace, pid, start))
+			}
+			f.mu.Unlock()
+		case <-deadline.C:
+			f.mu.Lock()
+			if r.proc == proc {
+				if r.deadPID() {
+					f.retireDeadLocked(r)
+				} else {
+					r.a.Error = fmt.Sprintf("Stop timed out for PID %d (start %d); process still present", pid, start)
+					r.a.State = model.StateError
+					f.livenessAlertLocked(r.a.Name + ": " + r.a.Error)
+					f.saveAgentLocked(r)
+				}
+			}
+			f.mu.Unlock()
+			return
+		}
+	}
 }
 
 // deleteCodexGuardAuth removes a stopped (or soon-to-be-removed) agent's isolated copy of the

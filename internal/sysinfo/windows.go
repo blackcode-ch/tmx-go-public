@@ -107,6 +107,21 @@ func ProcessStart(pid int) int64 {
 	return startTime(h)
 }
 
+// ProcessGone reports positive evidence of exit or PID reuse. Access denied is inconclusive.
+func ProcessGone(pid int, start int64) bool {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.SYNCHRONIZE, false, uint32(pid))
+	if err != nil {
+		return err == windows.ERROR_INVALID_PARAMETER
+	}
+	defer windows.CloseHandle(h)
+	state, err := windows.WaitForSingleObject(h, 0)
+	if err == nil && state == windows.WAIT_OBJECT_0 {
+		return true
+	}
+	actual := startTime(h)
+	return actual != 0 && start != 0 && actual != start
+}
+
 // ProcUsage reads CPU times, working set and I/O transfer counts.
 func ProcUsage(pid int) (Usage, bool) {
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))

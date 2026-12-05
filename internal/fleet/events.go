@@ -42,6 +42,18 @@ func (f *Fleet) handleEvent(r *agentRec, proc runner.Process, ev runner.Event) (
 	if r.proc != proc || f.agents[r.a.ID] != r {
 		return false // a stale process (restarted or removed agent)
 	}
+	switch ev.Kind {
+	case runner.EvOutput, runner.EvTimeline, runner.EvProgress, runner.EvUsage:
+		r.lastProgress = time.Now()
+	case runner.EvState:
+		if ev.State != r.a.State {
+			r.lastProgress = time.Now()
+		}
+	}
+	if r.recoveryEvidence != "" && (ev.Kind == runner.EvOutput || ev.Kind == runner.EvTimeline || ev.Kind == runner.EvProgress) {
+		f.livenessAlertLocked(fmt.Sprintf("%s; replacement PID %d (start %d) on session %s reported %s", r.recoveryEvidence, r.a.PID, r.pidStart, r.a.SessionID, ev.Kind))
+		r.recoveryEvidence = ""
+	}
 	f.observeTasksLocked(r, ev)
 	switch ev.Kind {
 	case runner.EvMailDelivery:
@@ -98,6 +110,9 @@ func (f *Fleet) handleEvent(r *agentRec, proc runner.Process, ev runner.Event) (
 		}
 		return st == model.StateIdle
 	case runner.EvTimeline:
+		if ev.Entry != nil && ev.Entry.Kind == model.EntryResult {
+			r.stallRestarted = false
+		}
 		// The fleet records user turns itself (with sender meta) when it sends them, so a
 		// runner's echo of the sent text would be a duplicate. What someone typed into the
 		// agent's own screen (meta source "screen") only the runner knows: a new turn.
@@ -149,6 +164,9 @@ func (f *Fleet) handleEvent(r *agentRec, proc runner.Process, ev runner.Event) (
 			f.saveAgentLocked(r)
 		}
 	case runner.EvUsage:
+		if ev.Turns > 0 {
+			r.stallRestarted = false
+		}
 		// Each result's cost and turns are counted as that turn's and added (claude's
 		// total_cost_usd is not verified to be cumulative across turns or --resume).
 		if r.a.Profile != model.FreeWorkerProfile {
@@ -176,6 +194,10 @@ func (f *Fleet) handleEvent(r *agentRec, proc runner.Process, ev runner.Event) (
 func (f *Fleet) handleExit(r *agentRec, proc runner.Process, code int, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.handleExitLocked(r, proc, code, err)
+}
+
+func (f *Fleet) handleExitLocked(r *agentRec, proc runner.Process, code int, err error) {
 	if r.proc != proc {
 		return
 	}
@@ -186,7 +208,7 @@ func (f *Fleet) handleExit(r *agentRec, proc runner.Process, code int, err error
 	}
 	f.deleteCodexGuardAuth(r.a.ID)
 	f.observeTasksLocked(r, runner.Event{Kind: runner.EvExit})
-	f.processes.StopOwner(r.a.ID)
+	f.processes.CancelOwner(r.a.ID)
 	if ids, receiptErr := f.st.PendingMailReceipts(r.a.ID); receiptErr == nil {
 		f.mailReceiptLocked(r.a.ID, ids, "unconfirmed")
 	} else {
@@ -205,8 +227,13 @@ func (f *Fleet) handleExit(r *agentRec, proc runner.Process, code int, err error
 		f.log.Error("recover unpasted menu mail", "err", receiptErr)
 	}
 
+	if r.a.Desired == "running" && (!r.stopping || r.recoveryEvidence != "") {
+		r.recoveryEvidence = fmt.Sprintf("%s: previous PID %d (start %d) ended", r.a.Name, r.a.PID, r.pidStart)
+	}
 	r.proc = nil
 	r.a.PID = 0
+	r.mailHandoff = false
+	r.ownerMailInterrupt, r.ownerMailTurn = nil, nil
 	if r.token != "" {
 		delete(f.tokens, r.token)
 		r.token = ""
@@ -262,6 +289,7 @@ func (f *Fleet) appendLocked(r *agentRec, e model.TimelineEntry) model.TimelineE
 		r.updateIdleAt = time.Time{}
 	}
 	if e.Kind == model.EntryUser || e.Kind == model.EntryMessageIn {
+		r.lastProgress = time.Now()
 		r.a.DoneAt = 0 // new work supersedes the previous completion report
 	}
 	r.seq++

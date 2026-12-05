@@ -60,7 +60,14 @@ func (f *Fleet) Start() error {
 	toStart = f.bootOrderLocked(toStart)
 	f.mu.Unlock()
 
-	for _, id := range toStart {
+	for i, id := range toStart {
+		if i > 0 {
+			select {
+			case <-f.ctx.Done():
+				return f.ctx.Err()
+			case <-time.After(250 * time.Millisecond):
+			}
+		}
 		if err := f.ctx.Err(); err != nil {
 			return err
 		}
@@ -69,6 +76,9 @@ func (f *Fleet) Start() error {
 			f.mu.Lock()
 			if r := f.agents[id]; r != nil && r.proc == nil && !r.starting {
 				r.a.State, r.a.Error = model.StateError, err.Error()
+				if !r.hostUnknown && !r.hostRetrying {
+					f.scheduleRecoveryLocked(r)
+				}
 				f.saveAgentLocked(r)
 			}
 			f.mu.Unlock()
@@ -81,7 +91,8 @@ func (f *Fleet) Start() error {
 	f.startShelveLoop()
 	f.startMailLoop()
 	f.startReminderLoop() // fires what came due while the daemon was down, then keeps time
-	f.startWatchLoop()    // watch_fleet.go: the head's digest of what tmx watches
+	f.startLivenessLoop()
+	f.startWatchLoop() // watch_fleet.go: the head's digest of what tmx watches
 	return nil
 }
 

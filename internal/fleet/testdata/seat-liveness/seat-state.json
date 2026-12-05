@@ -1,0 +1,22 @@
+{
+  "id": "9cqkwfwvbz",
+  "name": "go-release-lead",
+  "project_id": "gnedi8m4hc",
+  "level": "lead",
+  "harness": "codex",
+  "mode": "chat",
+  "model": "",
+  "cwd": "E:\\work\\go-release",
+  "state": "working",
+  "desired": "stopped",
+  "session_id": "01a20891-5d98-7b52-9fed-420d333e1a2d",
+  "pid": 11976,
+  "created_at": 1795440066475,
+  "updated_at": 1796485559927,
+  "last_activity_at": 1796469410956,
+  "turns": 1531,
+  "error": "",
+  "profile": "lead-memoryd-go-release",
+  "shelved_at": 0,
+  "done_at": 0
+}

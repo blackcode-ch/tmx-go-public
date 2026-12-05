@@ -23,4 +23,6 @@ func kill(cmd *exec.Cmd)      { signalGroup(cmd, syscall.SIGKILL) }
 
 // reapGroup kills what is left of the group after the leader exited. The group id stays
 // reserved while any member lives, so this cannot hit an unrelated process.
-func reapGroup(cmd *exec.Cmd) { signalGroup(cmd, syscall.SIGKILL) }
+func ownGroup(cmd *exec.Cmd) (func(), error) {
+	return func() { signalGroup(cmd, syscall.SIGKILL) }, nil
+}

@@ -264,6 +264,9 @@ func (p *Process) Replay() []byte {
 	return append([]byte(nil), p.replay...)
 }
 
+// VirtualPID distinguishes a simulated seat from a machine process.
+func (*Process) VirtualPID() {}
+
 func (p *Process) PID() int { return p.pid }
 
 // Sent returns the user turns sent so far.

@@ -45,6 +45,18 @@ func ProcessStart(pid int) int64 {
 	return start
 }
 
+func ProcessGone(pid int, start int64) bool {
+	fields, ok := statFields(strconv.Itoa(pid))
+	if !ok {
+		return errors.Is(unix.Kill(pid, 0), unix.ESRCH)
+	}
+	if len(fields) < 20 {
+		return false
+	}
+	actual, _ := strconv.ParseInt(fields[19], 10, 64)
+	return fields[0] == "Z" || fields[0] == "X" || (start != 0 && actual != 0 && actual != start)
+}
+
 // Procs walks /proc (one small read per process).
 func Procs() ([]Proc, error) {
 	ents, err := os.ReadDir("/proc")
