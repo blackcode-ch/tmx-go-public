@@ -21,8 +21,8 @@ func (f *Fleet) StartContext(ctx context.Context) error {
 // the head is ensured; then every agent with desired=running is started on its session.
 // Pending questions (ask_owner) stay pending: their answer is delivered as mail.
 func (f *Fleet) Start() error {
-	// Inspect persisted idle/completion markers before startup resets live states.
-	f.SweepShelved(time.Now())
+	// Downtime is not idle time. Resume saved running intent before the live
+	// shelving loop evaluates a newly observed idle boundary.
 	// Working folders are admitted and created per agent in the spawn path.
 	// An unsafe workspace or elevated daemon must not disable owner controls.
 	pending, err := f.st.ListApprovals(model.ApprovalPending)

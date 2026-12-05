@@ -435,7 +435,14 @@ func (f *Fleet) stopProcessChecked(ctx context.Context, id string, keepDesired, 
 	f.beforeStopLocked(r)
 	f.stopHoldsLocked(id) // guard.go: a hook waiting on a hold would keep the harness from exiting
 	// Serialize ownership transfers with stop. This also covers already-exited agents.
-	f.processes.CancelOwner(id)
+	waitTools := f.processes.CancelOwner(id)
+	defer func() {
+		waitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopWaitMax)
+		defer cancel()
+		if err := waitTools(waitCtx); err != nil {
+			f.log.Warn("owned tools still stopping", "agent", id, "err", err)
+		}
+	}()
 	proc, done := r.proc, r.done
 	if proc == nil {
 		if r.hostUnknown && stopUnknown {

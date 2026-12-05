@@ -115,6 +115,8 @@ func TestSeatWatchdogRealProcesses(t *testing.T) {
 	f.mu.Unlock()
 	head := mustAgent(t, f, "head")
 	e.chat.Last(head.ID).State(model.StateIdle)
+	started := time.Now()
+	daemonPID := os.Getpid()
 	seats := map[string]model.Agent{}
 	for _, kind := range []string{"dead", "frozen", "stopped", "restart"} {
 		a, err := f.LaunchAgent(OwnerCaller, LaunchRequest{ProjectID: workerProject(t, f), Name: "wedged-" + kind, Harness: wedge.Harness})
@@ -188,6 +190,12 @@ func TestSeatWatchdogRealProcesses(t *testing.T) {
 			if delivered != 1 {
 				t.Fatalf("queued message deliveries = %d, want one", delivered)
 			}
+			for _, kind := range []string{"dead", "frozen", "restart"} {
+				old := seats[kind]
+				current := mustAgent(t, f, old.ID)
+				t.Logf("%s: daemon=%d old_pid=%d new_pid=%d session=%s first_output=true elapsed=%s", kind, daemonPID, old.PID, current.PID, current.SessionID, time.Since(started).Round(time.Millisecond))
+			}
+			t.Logf("queued test mail delivered %d time(s); head inbox: %s", delivered, mail)
 			stopped := mustAgent(t, f, seats["stopped"].ID)
 			if stopped.State != model.StateStopped || stopped.PID != 0 || stopped.Desired != "stopped" {
 				t.Fatal(stopped)

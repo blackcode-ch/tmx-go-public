@@ -303,7 +303,6 @@ func (f *Fleet) appendLocked(r *agentRec, e model.TimelineEntry) model.TimelineE
 		r.updateIdleAt = time.Time{}
 	}
 	if e.Kind == model.EntryUser || e.Kind == model.EntryMessageIn {
-		r.lastProgress = time.Now()
 		r.a.DoneAt = 0 // new work supersedes the previous completion report
 	}
 	r.seq++

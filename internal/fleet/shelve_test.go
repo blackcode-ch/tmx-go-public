@@ -224,7 +224,7 @@ func TestShelveCompletionWaitsForTurnAndBoundaries(t *testing.T) {
 	eventually(t, "done worker shelved at idle", func() bool { return mustAgent(t, f, w.ID).ShelvedAt != 0 })
 }
 
-func TestShelveStartupKeepsOverdueWorkerStopped(t *testing.T) {
+func TestShelveStartupResumesRunningWorkerAfterDowntime(t *testing.T) {
 	e := newEnv(t)
 	f := e.started()
 	w := shelveWorker(t, e, f, "worker")
@@ -242,8 +242,8 @@ func TestShelveStartupKeepsOverdueWorkerStopped(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := mustAgent(t, f2, w.ID)
-	if a.ShelvedAt == 0 || a.Desired != "stopped" || a.PID != 0 {
-		t.Fatalf("restarted overdue worker: %+v", a)
+	if a.ShelvedAt != 0 || a.Desired != "running" || a.PID == 0 {
+		t.Fatalf("downtime overwrote running intent: %+v", a)
 	}
 }
 

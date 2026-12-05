@@ -2,6 +2,7 @@
 package processes
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -251,8 +252,18 @@ func (r *Registry) Stop(id string) {
 }
 
 // CancelOwner starts cleanup without holding the fleet lifecycle lock while tools exit.
-func (r *Registry) CancelOwner(owner string) {
-	r.cancelMatching(func(p model.ProcessInfo) bool { return p.OwnerID == owner && p.Category != model.CategorySystemTool })
+func (r *Registry) CancelOwner(owner string) func(context.Context) error {
+	done := r.cancelMatching(func(p model.ProcessInfo) bool { return p.OwnerID == owner && p.Category != model.CategorySystemTool })
+	return func(ctx context.Context) error {
+		for _, ch := range done {
+			select {
+			case <-ch:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		return nil
+	}
 }
 
 func (r *Registry) StopOwner(owner string) {
