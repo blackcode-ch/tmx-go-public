@@ -112,6 +112,7 @@ func (r chatRunner) Start(ctx context.Context, spec runner.Spec) (runner.Process
 	p.parser.initID = p.nextID()
 	if lease != nil {
 		p.parser.guardExecutable = spec.CodexGuardExecutable
+		p.parser.guardConfig = harness.CodexGuardConfig(spec)
 		home, _ := os.UserHomeDir()
 		p.parser.guardContext = &guard.Context{OS: runtime.GOOS, Cwd: spec.Cwd, Own: spec.Cwd, Home: home, Temp: []string{os.TempDir()}, StateDir: spec.CodexGuardHome, Env: os.Getenv}
 		p.parser.guardStates = spec.GuardStates // the owner's rule switches, read per check

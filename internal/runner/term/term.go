@@ -128,7 +128,7 @@ func (termRunner) Start(ctx context.Context, spec runner.Spec) (runner.Process, 
 		return nil, err
 	}
 	if guardLease != nil {
-		if err := codexguard.ProbeEffective(ctx, spec.Command, harness.CodexAppServerArgs(spec), envFor(spec, l), spec.Cwd, spec.CodexGuardExecutable, harness.CodexManagedServers(spec)); err != nil {
+		if err := codexguard.ProbeEffective(ctx, spec.Command, harness.CodexAppServerArgs(spec), envFor(spec, l), spec.Cwd, spec.CodexGuardExecutable, harness.CodexGuardConfig(spec)); err != nil {
 			return nil, err
 		}
 	}

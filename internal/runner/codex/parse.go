@@ -45,6 +45,7 @@ type parser struct {
 	configReqID         string
 	guardExecutable     string
 	managedMCP          map[string]runner.MCPServer
+	guardConfig         codexguard.ManagedConfig
 	guardContext        *guard.Context
 	guardStates         func() map[string]string // nil = the strict built-in outcomes
 	resumeID            string                   // conversation to resume ("" = new)
@@ -140,7 +141,7 @@ func (p *parser) response(o *out, m wireMsg) {
 		if p.guardExecutable == "" {
 			return
 		}
-		if err := codexguard.ValidateEffective(m.Result, p.guardExecutable, p.managedMCP); m.Error != nil || err != nil {
+		if err := codexguard.ValidateEffective(m.Result, p.guardExecutable, p.guardConfig); m.Error != nil || err != nil {
 			o.entry(model.TimelineEntry{Kind: model.EntryError, IsError: true, Text: "Codex effective configuration failed the Windows guard check; no turn was started"})
 			o.close = true
 			return

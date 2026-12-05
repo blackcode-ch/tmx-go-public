@@ -12,7 +12,11 @@ import (
 // ValidateEffective checks app-server config/read before any thread/model turn.
 // Only tmx and the exact profile-selected MCP commands are accepted. This validates merged effective values,
 // not just the generated file, because Codex also has project/system layers.
-func ValidateEffective(result json.RawMessage, tmx string, managed ...map[string]runner.MCPServer) error {
+func ValidateEffective(result json.RawMessage, tmx string, options ...ManagedConfig) error {
+	var managed ManagedConfig
+	if len(options) > 0 {
+		managed = options[0]
+	}
 	var response struct {
 		Config map[string]json.RawMessage `json:"config"`
 	}
@@ -20,7 +24,7 @@ func ValidateEffective(result json.RawMessage, tmx string, managed ...map[string
 		return fmt.Errorf("Codex did not report effective configuration")
 	}
 	c := response.Config
-	for key, want := range map[string]string{"sandbox_mode": "danger-full-access", "approval_policy": "on-request", "web_search": "disabled"} {
+	for key, want := range map[string]string{"sandbox_mode": "danger-full-access", "approval_policy": managed.approvalPolicy(), "web_search": "disabled"} {
 		var got string
 		if json.Unmarshal(c[key], &got) != nil || got != want {
 			return fmt.Errorf("Codex effective %s is not the managed value", key)
@@ -62,10 +66,8 @@ func ValidateEffective(result json.RawMessage, tmx string, managed ...map[string
 		return fmt.Errorf("invalid Codex MCP configuration")
 	}
 	expected := map[string]runner.MCPServer{}
-	if len(managed) > 0 {
-		for name, server := range managed[0] {
-			expected[name] = server
-		}
+	for name, server := range managed.Servers {
+		expected[name] = server
 	}
 	if tmx != "" {
 		own := expected["tmxg"]

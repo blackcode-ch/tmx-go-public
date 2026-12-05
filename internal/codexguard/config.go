@@ -43,7 +43,23 @@ func (l *ConfigLease) Verify() error {
 // config, hooks, plugins or notification commands. Only explicitly selected
 // managed MCP servers are added. Authentication
 // provisioning is a separate owner flow and is not copied by this function.
-func NewConfig(home, cwd, instructions string, managed ...map[string]runner.MCPServer) (*ConfigLease, error) {
+type ManagedConfig struct {
+	Servers        map[string]runner.MCPServer
+	NonInteractive bool
+}
+
+func (m ManagedConfig) approvalPolicy() string {
+	if m.NonInteractive {
+		return "never"
+	}
+	return "on-request"
+}
+
+func NewConfig(home, cwd, instructions string, options ...ManagedConfig) (*ConfigLease, error) {
+	var managed ManagedConfig
+	if len(options) > 0 {
+		managed = options[0]
+	}
 	if !filepath.IsAbs(home) || !filepath.IsAbs(cwd) {
 		return nil, fmt.Errorf("Codex home and workspace must be absolute")
 	}
@@ -52,7 +68,7 @@ func NewConfig(home, cwd, instructions string, managed ...map[string]runner.MCPS
 	}
 	quoted, _ := json.Marshal(cwd) // JSON strings are TOML basic strings.
 	body := `sandbox_mode = "danger-full-access"
-approval_policy = "on-request"
+approval_policy = "` + managed.approvalPolicy() + `"
 web_search = "disabled"
 notify = []
 check_for_update_on_startup = false
@@ -71,8 +87,8 @@ hooks = false
 [projects.` + string(quoted) + `]
 trust_level = "untrusted"
 `
-	if len(managed) > 0 {
-		body += MCPConfig(managed[0])
+	if len(options) > 0 {
+		body += MCPConfig(managed.Servers, managed.NonInteractive)
 		// This is a fresh launch after the prior lease closed. Rebuild from the
 		// daemon's profile selection, never from the old on-disk contents.
 		if err := config.WriteSecretFile(filepath.Join(home, "config.toml"), []byte(body)); err != nil {
@@ -96,7 +112,7 @@ trust_level = "untrusted"
 
 // MCPConfig serializes managed stdio servers, with tmxg first. Values stay in a
 // private config file, never process arguments. Quoted keys support plugin names.
-func MCPConfig(servers map[string]runner.MCPServer) string {
+func MCPConfig(servers map[string]runner.MCPServer, approveTmx bool) string {
 	quote := func(v any) string { b, _ := json.Marshal(v); return string(b) }
 	names := make([]string, 0, len(servers))
 	for name := range servers {
@@ -116,7 +132,7 @@ func MCPConfig(servers map[string]runner.MCPServer) string {
 			args = []string{}
 		}
 		fmt.Fprintf(&b, "\n[mcp_servers.%s]\ncommand = %s\nargs = %s\n", quote(name), quote(server.Command), quote(args))
-		if name != "tmxg" {
+		if name != "tmxg" || approveTmx {
 			b.WriteString("default_tools_approval_mode = \"approve\"\n")
 		}
 		if len(server.EnvKeys) > 0 {

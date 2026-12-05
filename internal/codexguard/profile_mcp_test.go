@@ -22,7 +22,7 @@ func TestManagedProfileMCPConfigRegenerated(t *testing.T) {
 		server := servers["arc-desktop"]
 		server.Command = command
 		servers["arc-desktop"] = server
-		lease, err := NewConfig(home, root, "instructions", servers)
+		lease, err := NewConfig(home, root, "instructions", ManagedConfig{Servers: servers})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -43,7 +43,7 @@ func TestManagedProfileMCPConfigRegenerated(t *testing.T) {
 		lease.Close()
 	}
 	delete(servers, "arc-desktop")
-	lease, err := NewConfig(home, root, "instructions", servers)
+	lease, err := NewConfig(home, root, "instructions", ManagedConfig{Servers: servers})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestEffectiveProfileMCPMatchesSelection(t *testing.T) {
 	cfg := map[string]any{"sandbox_mode": "danger-full-access", "approval_policy": "on-request", "web_search": "disabled", "notify": []string{}, "features": map[string]bool{"hooks": false, "plugins": false, "apps": false, "multi_agent": false}, "mcp_servers": map[string]any{"tmxg": map[string]any{"command": "tmx.exe", "args": []string{"mcp"}}, "arc-desktop": server}}
 	check := func() error {
 		b, _ := json.Marshal(map[string]any{"config": cfg})
-		return ValidateEffective(b, "tmx.exe", want)
+		return ValidateEffective(b, "tmx.exe", ManagedConfig{Servers: want})
 	}
 	if err := check(); err != nil {
 		t.Fatal(err)

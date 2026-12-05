@@ -7,8 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/blackcode-ch/tmx-go/internal/runner"
 )
 
 // Lease is daemon-created launch evidence, never an API request field. Keep it
@@ -76,7 +74,7 @@ func (l *Lease) Env(searchPath string) []string {
 // managed config is regenerated from the daemon selection on each launch.
 // guardCtx is pinned into the manifest so a later shim run authorizes against
 // the boundary tmx chose at launch, never the agent's own environment.
-func Prepare(base, cwd, codex, tmx, searchPath string, guardCtx Guard, managed ...map[string]runner.MCPServer) (lease *Lease, err error) {
+func Prepare(base, cwd, codex, tmx, searchPath string, guardCtx Guard, managed ...ManagedConfig) (lease *Lease, err error) {
 	if !filepath.IsAbs(base) || !filepath.IsAbs(codex) || !filepath.IsAbs(tmx) {
 		return nil, fmt.Errorf("Codex guard paths must be absolute")
 	}

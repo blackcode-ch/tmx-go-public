@@ -62,7 +62,7 @@ func (f *Fleet) codexProfileHomeLocked(r *agentRec, spec *runner.Spec, selected 
 	if spec.MCP != nil {
 		servers["tmxg"] = *spec.MCP
 	}
-	if err := config.WriteSecretFile(filepath.Join(home, "config.toml"), []byte(codexguard.MCPConfig(servers))); err != nil {
+	if err := config.WriteSecretFile(filepath.Join(home, "config.toml"), []byte(codexguard.MCPConfig(servers, false))); err != nil {
 		return err
 	}
 	if err := codexguard.SyncOwnerAuth(source, home); err != nil {

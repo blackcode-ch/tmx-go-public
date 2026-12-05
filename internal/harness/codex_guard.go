@@ -53,7 +53,7 @@ func PrepareCodexGuard(spec runner.Spec) (runner.Spec, *codexguard.Lease, error)
 			guardCtx.State = value
 		}
 	}
-	lease, err := codexguard.Prepare(spec.CodexGuardHome, spec.Cwd, path, spec.CodexGuardExecutable, os.Getenv("PATH"), guardCtx, CodexManagedServers(spec))
+	lease, err := codexguard.Prepare(spec.CodexGuardHome, spec.Cwd, path, spec.CodexGuardExecutable, os.Getenv("PATH"), guardCtx, CodexGuardConfig(spec))
 	if err != nil {
 		return spec, nil, err
 	}
@@ -79,6 +79,11 @@ func PrepareCodexGuard(spec runner.Spec) (runner.Spec, *codexguard.Lease, error)
 	spec.Command = lease.Binary.Path
 	spec.Env = append(spec.Env, lease.Env(os.Getenv("PATH"))...)
 	return spec, lease, nil
+}
+
+func CodexGuardConfig(spec runner.Spec) codexguard.ManagedConfig {
+	_, approval := CodexPolicy(spec)
+	return codexguard.ManagedConfig{Servers: CodexManagedServers(spec), NonInteractive: approval == "never"}
 }
 
 func CodexManagedServers(spec runner.Spec) map[string]runner.MCPServer {

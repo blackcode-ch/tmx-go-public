@@ -8,13 +8,12 @@ import (
 	"time"
 
 	"github.com/blackcode-ch/tmx-go/internal/hiddenexec"
-	"github.com/blackcode-ch/tmx-go/internal/runner"
 )
 
 // ProbeEffective inspects the pinned binary's merged configuration without a
 // model turn. Terminal launches use this before opening their TUI; chat performs
 // the same check on its existing app-server connection before thread/start.
-func ProbeEffective(ctx context.Context, exe string, args, env []string, cwd, tmx string, managed ...map[string]runner.MCPServer) error {
+func ProbeEffective(ctx context.Context, exe string, args, env []string, cwd, tmx string, managed ...ManagedConfig) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	cmd := hiddenexec.Command(exe, args...)

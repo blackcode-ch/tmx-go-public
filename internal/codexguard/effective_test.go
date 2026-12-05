@@ -2,8 +2,37 @@ package codexguard
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
+
+func TestManagedNonInteractiveApprovalMatchesPinnedConfig(t *testing.T) {
+	root := t.TempDir()
+	managed := ManagedConfig{NonInteractive: true}
+	lease, err := NewConfig(root, root, "", managed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Close()
+	data, err := os.ReadFile(filepath.Join(root, "config.toml"))
+	if err != nil || !strings.Contains(string(data), `approval_policy = "never"`) {
+		t.Fatalf("pin did not contain the selected policy: %v", err)
+	}
+	cfg := map[string]any{"sandbox_mode": "danger-full-access", "approval_policy": "never", "web_search": "disabled",
+		"notify": []string{}, "features": map[string]bool{"hooks": false, "plugins": false, "apps": false, "multi_agent": false}}
+	b, err := json.Marshal(map[string]any{"config": cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateEffective(b, "", managed); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateEffective(b, ""); err == nil {
+		t.Fatal("ordinary guarded seats accepted approval never")
+	}
+}
 
 func TestEffectiveConfigRejectsOtherChannels(t *testing.T) {
 	base := func() map[string]any {
