@@ -64,6 +64,7 @@ type receiptTestPipes struct {
 func (c receiptTestPipes) Write(b []byte) (int, error) { return c.write(b) }
 
 func TestClaudeChatSendMailWaitsForNativeTranscript(t *testing.T) {
+	const prompt = "Caveat: first mail\n"
 	cwd, root := t.TempDir(), t.TempDir()
 	gotWrite := make(chan string, 1)
 	c := receiptTestPipes{write: func(b []byte) (int, error) {
@@ -77,10 +78,10 @@ func TestClaudeChatSendMailWaitsForNativeTranscript(t *testing.T) {
 	p := (chatRunner{log: slog.Default()}).newProcess(c, runner.Spec{Cwd: cwd, Env: []string{EnvConfigDir + "=" + root}}, 0)
 	defer close(p.done)
 	returned := make(chan error, 1)
-	go func() { returned <- p.SendMail("first mail", []string{"message-id"}) }()
+	go func() { returned <- p.SendMail(prompt, []string{"message-id"}) }()
 	select {
 	case got := <-gotWrite:
-		if got != "first mail" {
+		if got != prompt {
 			t.Fatal(got)
 		}
 	case <-time.After(2 * time.Second):
@@ -96,7 +97,7 @@ func TestClaudeChatSendMailWaitsForNativeTranscript(t *testing.T) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "fresh.jsonl"), userTranscriptLine("fresh", "first mail", time.Now(), false), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "fresh.jsonl"), userTranscriptLine("fresh", prompt, time.Now(), false), 0600); err != nil {
 		t.Fatal(err)
 	}
 	select {

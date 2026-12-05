@@ -21,7 +21,7 @@ type inputReceipt struct {
 }
 
 func newInputReceipt(dir, session, prompt string) inputReceipt {
-	r := inputReceipt{dir: dir, session: session, prompt: strings.TrimSpace(prompt), notBefore: time.Now().Truncate(time.Millisecond)}
+	r := inputReceipt{dir: dir, session: session, prompt: prompt, notBefore: time.Now().Truncate(time.Millisecond)}
 	if path := r.path(); path != "" {
 		info, err := os.Stat(path)
 		switch {
@@ -101,17 +101,16 @@ func (r inputReceipt) seen() bool {
 	})
 	for lines.Scan() {
 		var rec struct {
-			Type      string
+			transcriptRecord
 			SessionID string `json:"sessionId"`
 			Timestamp time.Time
-			Message   struct{ Role string }
 		}
-		line := lines.Bytes()
-		if json.Unmarshal(line, &rec) != nil || rec.Type != "user" || rec.Message.Role != "user" ||
+		if json.Unmarshal(lines.Bytes(), &rec) != nil || rec.Type != "user" || rec.IsMeta || rec.IsSidechain ||
+			rec.Message == nil || rec.Message.Role != "user" || hasToolResult(rec.Message) ||
 			rec.SessionID != r.session || rec.Timestamp.Before(r.notBefore) {
 			continue
 		}
-		if _, prompt := TranscriptLine(line); prompt == r.prompt {
+		if inputText(rec.Message) == r.prompt {
 			return true
 		}
 	}
