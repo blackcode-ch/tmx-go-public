@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/blackcode-ch/tmx-go/internal/model"
 	"github.com/blackcode-ch/tmx-go/internal/runner"
@@ -27,6 +28,32 @@ func TestChatMailRequiresNativeUserItem(t *testing.T) {
 			t.Fatalf("mail %q: %+v", tc.text, ev)
 		}
 		r.state(model.StateIdle)
+	}
+}
+
+func TestChatMailTimeoutAllowsLateNativeReceipt(t *testing.T) {
+	mail := &mailTurn{ids: []string{"mail"}, requestID: "request", turnID: "turn", text: "message",
+		seen: make(map[string]bool), finished: make(map[string]bool)}
+	p := &process{parser: &parser{threadID: "thread", mail: mail}, events: make(chan runner.Event, 2)}
+	p.mu.Lock()
+	mail.timer = time.AfterFunc(time.Millisecond, func() { p.expireMail(mail) })
+	p.mu.Unlock()
+	select {
+	case ev := <-p.events:
+		if ev.Delivery != "unconfirmed" || !slices.Equal(ev.MessageIDs, mail.ids) {
+			t.Fatal(ev)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no bounded unconfirmed receipt")
+	}
+	var o out
+	p.mu.Lock()
+	p.parser.mailItem(&o, wireItemNote{ThreadID: "thread", TurnID: "turn", Item: wireItem{
+		ID: "item", Type: "userMessage", Content: []any{map[string]any{"type": "text", "text": "message"}},
+	}})
+	p.mu.Unlock()
+	if len(o.events) != 1 || o.events[0].Delivery != "submitted" || !slices.Equal(o.events[0].MessageIDs, mail.ids) {
+		t.Fatalf("late exact item did not advance receipt: %+v", o.events)
 	}
 }
 
