@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/blackcode-ch/tmx-go/internal/codexguard"
+	"github.com/blackcode-ch/tmx-go/internal/contentpack"
 	"github.com/blackcode-ch/tmx-go/internal/harness"
 	"github.com/blackcode-ch/tmx-go/internal/model"
 	"github.com/blackcode-ch/tmx-go/internal/runner"
@@ -38,10 +39,12 @@ const (
 	killedGrace              = 10 * time.Second // how long Stop still waits for a killed process to end
 )
 
-type termRunner struct{}
+type termRunner struct{ packs *contentpack.Store }
 
 // New returns the terminal-mode runner.
 func New() runner.Runner { return termRunner{} }
+
+func NewWithContentPack(packs *contentpack.Store) runner.Runner { return termRunner{packs: packs} }
 
 // launch is what Start runs.
 type launch struct {
@@ -97,7 +100,7 @@ func shellPath(spec runner.Spec) string {
 }
 
 // Start opens the pty and launches the program. ctx only bounds the start itself.
-func (termRunner) Start(ctx context.Context, spec runner.Spec) (runner.Process, error) {
+func (r termRunner) Start(ctx context.Context, spec runner.Spec) (runner.Process, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -180,14 +183,14 @@ func (termRunner) Start(ctx context.Context, spec runner.Spec) (runner.Process, 
 	if spec.LowPriority {
 		_ = sysinfo.LowerPriority(c.PID()) // best effort; children inherit it
 	}
-	return newProcess(c, l, spec, guardLease, cols, rows), nil
+	return newProcess(c, l, spec, guardLease, cols, rows, r.packs), nil
 }
 
 // Reattach connects to the session host an earlier daemon left spec's agent running in
 // (spec.HostDir): the same program, its screen rebuilt from the host's replay. It also returns
 // the credential the program was started with (it still uses it). ErrNoHost when there is no
 // host to reattach to.
-func (termRunner) Reattach(ctx context.Context, spec runner.Spec) (runner.Process, string, error) {
+func (r termRunner) Reattach(ctx context.Context, spec runner.Spec) (runner.Process, string, error) {
 	if spec.HostDir == "" {
 		return nil, "", host.ErrNoHost
 	}
@@ -247,7 +250,7 @@ func (termRunner) Reattach(ctx context.Context, spec runner.Spec) (runner.Proces
 			return nil, "", err
 		}
 	}
-	p := newProcess(hc, l, spec, nil, cols, rows)
+	p := newProcess(hc, l, spec, nil, cols, rows, r.packs)
 	if !savedSize && p.w != nil {
 		if err := p.awaitRepaint(ctx, 20*time.Second); err != nil {
 			p.Detach()
@@ -319,7 +322,7 @@ type terminalSize struct {
 	Rows int `json:"rows"`
 }
 
-func newProcess(c conduit, l launch, spec runner.Spec, guardLease *codexguard.Lease, cols, rows int) *process {
+func newProcess(c conduit, l launch, spec runner.Spec, guardLease *codexguard.Lease, cols, rows int, packs *contentpack.Store) *process {
 	p := &process{
 		agentID:    spec.AgentID,
 		guardLease: guardLease,
@@ -337,6 +340,7 @@ func newProcess(c conduit, l launch, spec runner.Spec, guardLease *codexguard.Le
 		p.quiet = time.AfterFunc(quietAfter, func() { p.setState(model.StateIdle) })
 	} else {
 		p.w = newWatcher(p, *l.info, spec, l.cmd, cols, rows)
+		p.w.packs = packs
 	}
 	readDone := make(chan struct{})
 	go p.read(readDone)

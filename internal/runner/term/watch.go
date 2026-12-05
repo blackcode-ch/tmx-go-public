@@ -7,10 +7,12 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/blackcode-ch/tmx-go/internal/contentpack"
 	"github.com/blackcode-ch/tmx-go/internal/harness"
 	"github.com/blackcode-ch/tmx-go/internal/model"
 	"github.com/blackcode-ch/tmx-go/internal/runner"
@@ -50,6 +52,7 @@ type watcher struct {
 	cmd     harness.Command
 	scr     *screen.Screen
 	start   time.Time
+	packs   *contentpack.Store
 
 	// guarded by p.mu
 	lastOutput          time.Time
@@ -343,15 +346,29 @@ func gateText(label string) string {
 
 // gateFor: the answer to a known start-up screen, if d is one tmx may answer.
 func (w *watcher) gateFor(d screen.Detection) (label string, ok bool) {
-	if w.info.Name == model.HarnessCodex && w.spec.AgentMachine && w.spec.CodexGuardHome != "" && d.State == screen.Trust {
-		if !w.ready && !d.IncompleteMenu {
-			for _, choice := range d.Choices {
-				if strings.EqualFold(strings.TrimSpace(choice.Label), "Open restricted") {
-					return choice.Label, true
+	if w.info.Name == model.HarnessCodex && w.spec.AgentMachine && w.spec.CodexGuardHome != "" {
+		if !w.ready && !d.IncompleteMenu && w.packs != nil {
+			if driver, exists := w.packs.Driver(string(w.info.Name)); exists {
+				frame := strings.Join(w.scr.Lines(), "\n")
+				for _, menu := range driver.Menus {
+					// Restricted mode leaves repository config untrusted. A pack
+					// cannot substitute a different permission-granting choice.
+					if menu.Action != contentpack.OpenRestricted || !strings.EqualFold(menu.Choice, "Open restricted") {
+						continue
+					}
+					if match, _ := regexp.MatchString(menu.Pattern, frame); match {
+						return restrictedChoice(d)
+					}
 				}
+				return "", false
 			}
 		}
-		return "", false
+		if d.State == screen.Trust {
+			if !w.ready && !d.IncompleteMenu {
+				return restrictedChoice(d)
+			}
+			return "", false
+		}
 	}
 	text := strings.Join(w.scr.Lines(), "\n")
 	for _, g := range w.info.Gates {
@@ -368,6 +385,15 @@ func (w *watcher) gateFor(d screen.Detection) (label string, ok bool) {
 			return "", false
 		}
 		return g.Label, true
+	}
+	return "", false
+}
+
+func restrictedChoice(d screen.Detection) (string, bool) {
+	for _, choice := range d.Choices {
+		if strings.EqualFold(strings.TrimSpace(choice.Label), "Open restricted") {
+			return choice.Label, true
+		}
 	}
 	return "", false
 }
