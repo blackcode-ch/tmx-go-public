@@ -4,6 +4,7 @@ package sysinfo
 
 import (
 	"errors"
+	"os"
 	"syscall"
 	"time"
 
@@ -55,4 +56,12 @@ func SelfCPU() time.Duration {
 		return 0
 	}
 	return time.Duration(ru.Utime.Nano() + ru.Stime.Nano())
+}
+
+func startedBirth(p *os.Process) int64 {
+	start := ProcessStart(p.Pid)
+	if p.Signal(syscall.Signal(0)) != nil {
+		return 0
+	}
+	return start
 }

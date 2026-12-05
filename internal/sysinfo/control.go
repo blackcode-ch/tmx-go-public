@@ -308,7 +308,13 @@ func KillStarted(p *os.Process) error {
 	if p == nil {
 		return ErrNotChild
 	}
-	_ = KillTree(p.Pid)
+	// The registry can already contain a new child with the same numeric PID.
+	// Bind the tree operation to the process the caller actually started.
+	if birth := startedBirth(p); birth > 0 {
+		if finish, err := PinStopTree(p.Pid, birth); err == nil {
+			_ = finish()
+		}
+	}
 	err := p.Kill()
 	if errors.Is(err, os.ErrProcessDone) {
 		return nil

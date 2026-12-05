@@ -526,8 +526,8 @@ func (f *Fleet) stopAndObserve(ctx context.Context, r *agentRec, proc runner.Pro
 				if err := reap(); err != nil {
 					f.log.Warn("force-reap harness tree", "agent", id, "err", err)
 				}
-			} else if start > 0 {
-				if err := sysinfo.KillExact(sysinfo.Proc{PID: pid, Start: start}); err != nil {
+			} else if owned, ok := sysinfo.RegisteredRoot(pid); ok && owned.Start == start {
+				if err := sysinfo.KillExact(owned); err != nil {
 					f.log.Warn("force-reap harness", "agent", id, "err", err)
 				}
 			}

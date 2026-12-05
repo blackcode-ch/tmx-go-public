@@ -3,6 +3,7 @@
 package sysinfo
 
 import (
+	"os"
 	"runtime"
 	"strconv"
 	"time"
@@ -257,4 +258,10 @@ func SelfCPU() time.Duration {
 		return 0
 	}
 	return filetime(k) + filetime(u)
+}
+
+func startedBirth(p *os.Process) int64 {
+	var start int64
+	_ = p.WithHandle(func(h uintptr) { start = startTime(windows.Handle(h)) })
+	return start
 }
