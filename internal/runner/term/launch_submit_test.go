@@ -34,6 +34,16 @@ func TestManagedCodexStartupOnlyOpensRestricted(t *testing.T) {
 	if choice, ok := p.w.gateFor(d); !ok || choice != "Open restricted" {
 		t.Fatalf("padded native folder frame did not open restricted: %+v", d)
 	}
+	p.w.scr.Write([]byte("\x1b[2J\x1b[H" + strings.ReplaceAll(strings.TrimRight(frame, "\n"), "\n", "\r\n")))
+	p.w.ready = true
+	d = p.w.classify()
+	if choice, ok := p.w.gateFor(d); !ok || choice != "Open restricted" {
+		t.Fatalf("startup overlay after early Idle did not open restricted: %+v", d)
+	}
+	p.w.humanInputAt = time.Now()
+	if _, ok := p.w.gateFor(d); ok {
+		t.Fatal("answered a delayed trust prompt after operator input")
+	}
 }
 
 func TestCodexStartupMailWaitsForComposerWithoutDismissal(t *testing.T) {

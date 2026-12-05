@@ -347,7 +347,8 @@ func gateText(label string) string {
 // gateFor: the answer to a known start-up screen, if d is one tmx may answer.
 func (w *watcher) gateFor(d screen.Detection) (label string, ok bool) {
 	if w.info.Name == model.HarnessCodex && w.spec.AgentMachine && w.spec.CodexGuardHome != "" {
-		if !w.ready && !d.IncompleteMenu && w.packs != nil {
+		canAnswer := !d.IncompleteMenu && (!w.ready || w.delayedRestrictedGate(d))
+		if canAnswer && w.packs != nil {
 			if driver, exists := w.packs.Driver(string(w.info.Name)); exists {
 				frame := strings.Join(w.scr.Lines(), "\n")
 				for _, menu := range driver.Menus {
@@ -364,7 +365,7 @@ func (w *watcher) gateFor(d screen.Detection) (label string, ok bool) {
 			}
 		}
 		if d.State == screen.Trust {
-			if !w.ready && !d.IncompleteMenu {
+			if canAnswer {
 				return restrictedChoice(d)
 			}
 			return "", false
@@ -387,6 +388,27 @@ func (w *watcher) gateFor(d screen.Detection) (label string, ok bool) {
 		return g.Label, true
 	}
 	return "", false
+}
+
+// Codex can draw its empty composer before the startup folder overlay arrives.
+// In that case an early Idle must not disable the exact restricted-only gate.
+func (w *watcher) delayedRestrictedGate(d screen.Detection) bool {
+	if d.State != screen.Trust || !w.humanInputAt.IsZero() || w.turnInput ||
+		len(d.Choices) != 2 || d.Selected == 0 ||
+		d.Choices[0].N != 1 || d.Choices[0].Label != "Open restricted" ||
+		d.Choices[1].N != 2 || d.Choices[1].Label != "Back to Agent Command Center" {
+		return false
+	}
+	var heading, footer bool
+	for _, line := range w.scr.Lines() {
+		switch strings.TrimSpace(line) {
+		case "Folder access":
+			heading = true
+		case "enter continue · esc back":
+			footer = true
+		}
+	}
+	return heading && footer
 }
 
 func restrictedChoice(d screen.Detection) (string, bool) {
