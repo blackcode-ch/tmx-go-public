@@ -72,6 +72,9 @@ func TestLiveCodexLegacyMCPConfig(t *testing.T) {
 			if got := slices.Contains(args, "mcp_servers.tmx.enabled=false"); got != (tc.transport != "") {
 				t.Fatalf("legacy override presence %v for %q", got, tc.transport)
 			}
+			if tc.name == "empty reviewer" {
+				assertCodexReviewerBootstrap(t, executable, args, spec)
+			}
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			cmd := hiddenexec.CommandContext(ctx, executable, append(args[1:], "mcp", "list", "--json")...)
@@ -105,5 +108,63 @@ func TestLiveCodexLegacyMCPConfig(t *testing.T) {
 				t.Fatalf("unexpected Go/legacy inventory: %v / %v", goEnabled, legacyFound)
 			}
 		})
+	}
+}
+
+func assertCodexReviewerBootstrap(t *testing.T, executable string, args []string, spec runner.Spec) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := hiddenexec.CommandContext(ctx, executable, args...)
+	cmd.Dir = spec.Cwd
+	cmd.Env = append(os.Environ(), spec.Env...)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		cancel()
+		_ = cmd.Wait()
+	}()
+	encoder := json.NewEncoder(stdin)
+	for _, message := range []string{
+		`{"id":1,"method":"initialize","params":{"clientInfo":{"name":"tmx-reviewer-bootstrap","version":"1"}}}`,
+		`{"method":"initialized"}`,
+		`{"id":2,"method":"config/read","params":{}}`,
+	} {
+		if err := encoder.Encode(json.RawMessage(message)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	decoder := json.NewDecoder(stdout)
+	for initialized := false; ; {
+		var response struct {
+			ID     int
+			Error  json.RawMessage
+			Result struct {
+				Config struct {
+					Sandbox string `json:"sandbox_mode"`
+				}
+			}
+		}
+		if err := decoder.Decode(&response); err != nil {
+			t.Fatal(err)
+		}
+		if response.ID == 1 {
+			initialized = len(response.Error) == 0
+		}
+		if response.ID == 2 {
+			if !initialized || len(response.Error) != 0 || response.Result.Config.Sandbox != "read-only" {
+				t.Fatalf("Codex app-server initialized=%t, effective sandbox=%q, config/read error=%s", initialized, response.Result.Config.Sandbox, response.Error)
+			}
+			return
+		}
 	}
 }
