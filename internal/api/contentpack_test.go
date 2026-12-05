@@ -42,6 +42,7 @@ func TestSignedContentPackAcrossAuthenticatedFleet(t *testing.T) {
 		owner client
 		pc    *peers.Client
 		path  string
+		daem  *apitest.Daemon
 	}
 	makeNode := func(name string) node {
 		d := apitest.New(t, func(o *fleet.Options) { o.Machine = name })
@@ -53,7 +54,7 @@ func TestSignedContentPackAcrossAuthenticatedFleet(t *testing.T) {
 		}
 		srv := httptest.NewServer(api.New(api.Options{Fleet: d.Fleet, OwnerToken: d.OwnerToken, Peers: pc, ContentPack: pack}).Handler())
 		t.Cleanup(srv.Close)
-		return node{owner: client{t: t, base: srv.URL, token: d.OwnerToken}, pc: pc, path: path}
+		return node{owner: client{t: t, base: srv.URL, token: d.OwnerToken}, pc: pc, path: path, daem: d}
 	}
 	a, b := makeNode("atlas"), makeNode("bridge")
 	pair := peers.NewPairToken()
@@ -66,12 +67,19 @@ func TestSignedContentPackAcrossAuthenticatedFleet(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	embedded, err := b.daem.Fleet.LaunchAgent(fleet.OwnerCaller, fleet.LaunchRequest{Name: "catalog-embedded"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prompt := b.daem.Chat.Last(embedded.ID).Spec.SystemPrompt; !strings.Contains(prompt, "5 ") || strings.Contains(prompt, "Signed resource") {
+		t.Fatal("launch did not use the embedded catalog before pack activation")
+	}
 
 	signed := func(revision uint64, summary string) string {
 		t.Helper()
 		body, err := json.Marshal(contentpack.Payload{Schema: 1, Revision: revision, Resources: []toolbox.Resource{{
 			ID: "signed-resource", Number: 75, Name: "Signed resource", Kind: toolbox.KindTool,
-			Summary: summary, Identity: toolbox.Identity{Who: "none"},
+			Summary: summary, How: summary, Identity: toolbox.Identity{Who: "none"},
 			Rule: toolbox.Rule{Text: "Read the using instructions."}, State: toolbox.StateWorks,
 		}}})
 		if err != nil {
@@ -120,9 +128,22 @@ func TestSignedContentPackAcrossAuthenticatedFleet(t *testing.T) {
 			t.Fatalf("partial signed pack removed an embedded number: %d %+v", status, r)
 		}
 	}
+	checkLaunch := func(n node, name, want string) string {
+		t.Helper()
+		a, err := n.daem.Fleet.LaunchAgent(fleet.OwnerCaller, fleet.LaunchRequest{Name: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := n.daem.Chat.Last(a.ID).Spec.SystemPrompt
+		if !strings.Contains(p, "75 \"Signed resource\" | works") || !strings.Contains(p, want) {
+			t.Fatalf("launch %s missed current resource declaration %q", name, want)
+		}
+		return a.ID
+	}
 	checkToolbox(a, "First signed declaration.")
 	b.pc.PollAll(t.Context())
 	checkToolbox(b, "First signed declaration.")
+	first := checkLaunch(b, "catalog-first", "First signed declaration.")
 
 	pack2 := "\n" + signed(2, "Second signed declaration.") + "\n"
 	tampered := strings.Replace(pack2, "Second signed declaration.", "Tampered declaration.", 1)
@@ -138,13 +159,18 @@ func TestSignedContentPackAcrossAuthenticatedFleet(t *testing.T) {
 	}
 	b.pc.PollAll(t.Context())
 	checkToolbox(b, "Second signed declaration.")
+	checkLaunch(b, "catalog-second", "Second signed declaration.")
+	if strings.Contains(b.daem.Chat.Last(first).Spec.SystemPrompt, "Second signed declaration.") {
+		t.Fatal("an active launch snapshot changed")
+	}
 	restored, err := contentpack.Open(b.path, public, nil)
 	if err != nil || restored.Revision() != 2 || !bytes.Equal(restored.Envelope(), []byte(pack2)) {
 		t.Fatalf("verified replica was not persisted: %v", err)
 	}
-	if status := a.owner.do("PATCH", "/api/toolbox/75", map[string]string{"summary": "Local fleet edit."}, nil); status != http.StatusOK {
+	if status := a.owner.do("PATCH", "/api/toolbox/75", map[string]string{"summary": "Local fleet edit.", "how": "Local fleet edit."}, nil); status != http.StatusOK {
 		t.Fatalf("edit by signed catalog number: %d", status)
 	}
 	b.pc.PollAll(t.Context())
 	checkToolbox(b, "Local fleet edit.")
+	checkLaunch(b, "catalog-overlay", "Local fleet edit.")
 }

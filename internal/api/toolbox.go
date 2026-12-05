@@ -97,13 +97,19 @@ func (s *Server) getToolbox(w http.ResponseWriter, r *http.Request) {
 // reading.
 func (s *Server) toolboxList(r *http.Request) ([]toolbox.Resource, toolbox.Live) {
 	live := s.toolboxLive(r)
+	list := toolbox.Apply(s.toolboxDeclarations(), live)
+	toolbox.Sort(list)
+	return list, live
+}
+
+// toolboxDeclarations shares the current declared catalog with launch prompts.
+// It never reads live services or takes Fleet.mu.
+func (s *Server) toolboxDeclarations() []toolbox.Resource {
 	declared := s.toolboxBase()
 	if s.catalog != nil {
 		declared = s.catalog.EffectiveWithBase(declared)
 	}
-	list := toolbox.Apply(declared, live)
-	toolbox.Sort(list)
-	return list, live
+	return declared
 }
 
 func (s *Server) toolboxBase() []toolbox.Resource {

@@ -31,6 +31,7 @@ import (
 	"github.com/blackcode-ch/tmx-go/internal/runner"
 	"github.com/blackcode-ch/tmx-go/internal/store"
 	"github.com/blackcode-ch/tmx-go/internal/sysinfo"
+	"github.com/blackcode-ch/tmx-go/internal/toolbox"
 )
 
 // Paths returns the state directory paths of this fleet.
@@ -147,8 +148,9 @@ type Fleet struct {
 	companionMsg CompanionMessenger // sends the head's messages to Companion (companion.go); nil = none
 	whatsapp     CompanionDecider   // decides approvals of kind whatsapp (whatsapp.go); nil = none
 
-	rateLimited     func(model.Harness, string, runner.RateLimit) // ratelimit.go; nil = none
-	claudeAlternate func(account, model string) string
+	rateLimited          func(model.Harness, string, runner.RateLimit) // ratelimit.go; nil = none
+	claudeAlternate      func(account, model string) string
+	resourceDeclarations func() []toolbox.Resource // reads the catalog without calling back into Fleet
 
 	peer peerState // mail to and from the fleet's other machines (peermail.go)
 

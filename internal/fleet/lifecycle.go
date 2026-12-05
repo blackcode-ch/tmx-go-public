@@ -340,8 +340,9 @@ func (f *Fleet) startAgentOpts(id, prompt string, o startOpts) error {
 		return err
 	}
 	spec.LowPriority = f.lowPriorityLocked()
-	if r.a.Harness == "agy" || r.a.Harness == "antigravity" {
-		spec.InitialPrompt = "[tmx instructions]\n" + f.systemPromptLocked(r.a) + "\n\n" + prompt
+	switch r.a.Harness {
+	case model.HarnessGemini, "agy", "antigravity":
+		spec.InitialPrompt = "[tmx instructions]\n" + spec.SystemPrompt + "\n\n" + prompt
 	}
 	r.starting, r.stopping = true, false
 	r.a.Desired, r.a.State, r.a.Error = "running", model.StateStarting, ""

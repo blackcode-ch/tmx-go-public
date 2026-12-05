@@ -207,6 +207,7 @@ func New(o Options) *Server {
 				s.peers.SetResourceCatalog(catalog)
 			}
 		}
+		s.f.SetResourceDeclarations(s.toolboxDeclarations)
 	}
 	s.hist = o.History
 	s.hw = o.Health
