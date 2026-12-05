@@ -3,11 +3,27 @@ package claude
 import (
 	"encoding/json"
 	"log/slog"
+	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/blackcode-ch/tmx-go/internal/model"
 	"github.com/blackcode-ch/tmx-go/internal/runner"
 )
+
+var projectSlug = regexp.MustCompile(`[^a-zA-Z0-9]`)
+
+// ProjectDir returns the native transcript directory for Claude's config root and cwd.
+func ProjectDir(root, cwd string) string {
+	if absolute, err := filepath.Abs(cwd); err == nil {
+		cwd = absolute
+		if resolved, err := filepath.EvalSymlinks(absolute); err == nil {
+			cwd = resolved
+		}
+	}
+	slug := projectSlug.ReplaceAllString(cwd, "-")
+	return filepath.Join(root, "projects", slug[:min(len(slug), 200)])
+}
 
 // transcriptRecord is the part of a line of Claude Code's transcript
 // (~/.claude/projects/<folder>/<session>.jsonl) that tmx reads. Claude's TUI writes it as the
