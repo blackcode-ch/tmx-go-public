@@ -12,9 +12,11 @@ import (
 )
 
 type codexInputReceipt struct {
-	path     string
-	offset   int64
-	expected string
+	path      string
+	offset    int64
+	expected  string
+	notBefore time.Time
+	discover  func() string
 }
 
 func (w *watcher) codexHome() string {
@@ -39,12 +41,17 @@ func newCodexInputReceipt(home, session, text string) *codexInputReceipt {
 }
 
 func (r *codexInputReceipt) wait(done <-chan struct{}) bool {
-	if r.path == "" || r.expected == "" {
+	if (r.path == "" && r.discover == nil) || r.expected == "" {
 		return false
 	}
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
-	deadline := time.NewTimer(4 * time.Second)
+	budget := 4 * time.Second
+	if r.path == "" {
+		// A fresh conversation is only persisted after its first input.
+		budget = 20 * time.Second
+	}
+	deadline := time.NewTimer(budget)
 	defer deadline.Stop()
 	for {
 		if r.seen() {
@@ -63,6 +70,15 @@ func (r *codexInputReceipt) wait(done <-chan struct{}) bool {
 // Match a complete user item added after this paste. A different or merged
 // input and a pre-existing identical item cannot confirm delivery.
 func (r *codexInputReceipt) seen() bool {
+	if r.path == "" {
+		if r.discover == nil {
+			return false
+		}
+		r.path = r.discover()
+		if r.path == "" {
+			return false
+		}
+	}
 	file, err := os.Open(r.path)
 	if err != nil {
 		return false
@@ -75,13 +91,17 @@ func (r *codexInputReceipt) seen() bool {
 	lines.Buffer(make([]byte, 4096), maxTranscriptRead)
 	for lines.Scan() {
 		var record struct {
-			Type    string
-			Payload struct {
+			Type      string
+			Timestamp time.Time
+			Payload   struct {
 				Role    string
 				Content []struct{ Type, Text string }
 			}
 		}
 		if json.Unmarshal(lines.Bytes(), &record) != nil || record.Type != "response_item" || record.Payload.Role != "user" {
+			continue
+		}
+		if !r.notBefore.IsZero() && record.Timestamp.Before(r.notBefore) {
 			continue
 		}
 		var text []string

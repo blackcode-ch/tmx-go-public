@@ -653,8 +653,21 @@ func (w *watcher) typeMail(input mailInput) {
 		if sessionID == "" {
 			sessionID = w.spec.SessionID
 		}
-		if sessionID != "" {
-			receipt = newCodexInputReceipt(w.codexHome(), sessionID, runner.PlainText(text))
+		home := w.codexHome()
+		receipt = newCodexInputReceipt(home, sessionID, runner.PlainText(text))
+		if receipt.path == "" && (sessionID != "" || w.cmd.LaunchID != "") {
+			// Session discovery is tied to the launch marker; it must never
+			// use the newest unrelated rollout from a shared Codex home.
+			receipt.notBefore = time.Now().Truncate(time.Millisecond)
+			receipt.discover = func() string {
+				id := sessionID
+				if id == "" {
+					w.p.mu.Lock()
+					id = w.sessionID
+					w.p.mu.Unlock()
+				}
+				return harness.CodexRolloutPath(home, id)
+			}
 		}
 	}
 	empty := w.boxEmpty()
