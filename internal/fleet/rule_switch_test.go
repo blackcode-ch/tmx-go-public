@@ -1,11 +1,54 @@
 package fleet
 
 import (
+	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/blackcode-ch/tmx-go/internal/guard"
 	"github.com/blackcode-ch/tmx-go/internal/model"
 )
+
+func TestTimedRulePreservesPermanentStateAcrossReload(t *testing.T) {
+	e := newEnv(t)
+	f := e.started()
+	id := guard.RuleDesktop
+	if _, err := f.SetRuleState(OwnerCaller, id, guard.Hold); err != nil {
+		t.Fatal(err)
+	}
+	active, err := f.SetRuleStateFor(OwnerCaller, id, guard.Block, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expiry := time.UnixMilli(active.TimedRules[id].ExpiresAt)
+	if active.RuleStates[id] != guard.Hold || active.Effective()[id] != guard.Block {
+		t.Fatalf("permanent %q, effective %q", active.RuleStates[id], active.Effective()[id])
+	}
+	data, err := json.Marshal(active)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved guard.Settings
+	if err := json.Unmarshal(data, &saved); err != nil {
+		t.Fatal(err)
+	}
+	e.guard = &saved
+	reloaded := e.fleet()
+	if err := reloaded.Start(); err != nil {
+		t.Fatal(err)
+	}
+	settings := reloaded.GuardSettings()
+	if settings.EffectiveAt(expiry.Add(-time.Millisecond))[id] != guard.Block || settings.EffectiveAt(expiry)[id] != guard.Hold {
+		t.Fatal("the restarted node did not honor the exact expiry boundary")
+	}
+	if _, err := reloaded.SetRuleStates(OwnerCaller, map[string]guard.Outcome{id: guard.Block}); err != nil {
+		t.Fatal(err)
+	}
+	settings = reloaded.GuardSettings()
+	if settings.TimedRules[id].ExpiresAt != 0 || settings.EffectiveAt(expiry)[id] != guard.Block {
+		t.Fatal("permanent batch did not replace the timed override")
+	}
+}
 
 // The owner's rule switches (3 Nov 22:14): only the owner flips a rule; fixed carve-outs have no
 // switch; every flip is logged; holds and blocks follow the current state; a restart keeps it.

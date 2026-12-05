@@ -1,7 +1,7 @@
 // Resources (#/resources, docs/RESOURCES.md): everything the agents can reach to act in the
 // world - channels, tools, accounts, devices, storage - one line each: what it is, who holds
 // it, whether it works. Opening a line shows what it is for, how agents use it and the rule.
-// Read only. Never on this page: a password, a token, a code, a full number or address; a
+// Never on this page: a password, a token, a code, a full number or address; a
 // secret appears as its name and "stored" or "missing". Agents read the same list through
 // the tools resources and resource.
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState, PageBody, PageHeader, PageTitle, Section } from "@/components/page";
+import { ResourceLimitations } from "@/components/resources/toolbox-limitations";
 import { useNow } from "@/hooks/use-now";
 import { relativeTime } from "@/lib/format";
 import { href, navigate, paths } from "@/lib/router";
@@ -77,12 +78,15 @@ export function ResourcesPage({ id }: { id?: string }) {
   return (
     <>
       <PageHeader
-        actions={
+        actions={<div className="flex flex-wrap items-center gap-1">
+          <Button variant="ghost" size="sm" onClick={() => document.getElementById("limitations")?.scrollIntoView()}>
+            Limitations
+          </Button>
           <Button variant="ghost" size="sm" onClick={() => void load()} disabled={busy} aria-label="Check again">
             <RefreshCw className={cn(busy && "animate-spin")} />
             <span className="hidden sm:inline">Check again</span>
           </Button>
-        }
+        </div>}
       >
         <Boxes className="size-4 shrink-0 text-muted-foreground" />
         <PageTitle>Resources</PageTitle>
@@ -144,6 +148,7 @@ export function ResourcesPage({ id }: { id?: string }) {
             </p>
           </>
         )}
+        <ResourceLimitations />
       </PageBody>
     </>
   );

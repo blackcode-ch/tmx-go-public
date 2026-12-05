@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -78,11 +79,12 @@ func (s *Server) ruleViews() []RuleView {
 	return out
 }
 
-// putRuleState: PUT /api/safety/guard/rules/{id} {state}. The owner only, with a fresh proof
+// putRuleState: PUT /api/safety/guard/rules/{id} {state, duration_seconds?}. The owner only, with a fresh proof
 // every time (the PIN on a phone, at the machine the PIN or Windows Hello), whichever way it goes.
 func (s *Server) putRuleState(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		State guard.Outcome `json:"state"`
+		State           guard.Outcome `json:"state"`
+		DurationSeconds int64         `json:"duration_seconds"`
 	}
 	if !decode(w, r, &req) {
 		return
@@ -93,12 +95,23 @@ func (s *Server) putRuleState(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "unknown or fixed rule, or a state other than block, hold or allow")
 		return
 	}
-	if !s.requireOwner(w, r, gate.Action{Reason: "set the guard rule “" + rule.Name + "” to " + string(req.State),
-		Key: actionKey(r, map[string]any{"id": id, "state": req.State}), Always: true, Fresh: true}) {
+	if req.DurationSeconds < 0 || req.DurationSeconds > math.MaxInt64/int64(time.Second) ||
+		(req.DurationSeconds > 0 && !guard.TimedRuleAllowed(id)) {
+		writeError(w, http.StatusBadRequest, "this guard rule does not support that duration")
+		return
+	}
+	duration := time.Duration(req.DurationSeconds) * time.Second
+	payload := map[string]any{"id": id, "state": req.State}
+	reason := "set the guard rule “" + rule.Name + "” to " + string(req.State)
+	if duration > 0 {
+		reason += " for " + duration.String()
+		payload["duration_seconds"] = req.DurationSeconds
+	}
+	if !s.requireOwner(w, r, gate.Action{Reason: reason, Key: actionKey(r, payload), Always: true, Fresh: true}) {
 		return
 	}
 	c, _ := caller(r)
-	out, err := s.f.SetRuleState(c, id, req.State)
+	out, err := s.f.SetRuleStateFor(c, id, req.State, duration)
 	if err != nil {
 		writeErr(w, err)
 		return

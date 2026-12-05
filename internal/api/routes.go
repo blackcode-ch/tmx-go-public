@@ -81,6 +81,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/events", s.events)
 	s.resourceRoutes(mux)
 	s.toolboxRoutes(mux) // toolbox.go: the Resources section
+	mux.HandleFunc("GET /api/toolbox/limitations/inventory", s.toolboxReaders(s.listToolboxLimitations))
 	s.historyRoutes(mux) // reshistory.go
 	s.teamStatusRoutes(mux)
 	s.machineJoinRoutes(mux)

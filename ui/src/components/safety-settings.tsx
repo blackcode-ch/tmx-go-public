@@ -282,6 +282,7 @@ function RulesCard({ rules, log }: { rules: GuardRule[]; log?: GuardSettings["ru
                 <span className="min-w-0 w-full whitespace-normal break-words md:w-auto md:flex-1 md:truncate">{rules.find((r) => r.id === ch.rule)?.name ?? LOG_NAME[ch.rule] ?? ch.rule}</span>
                 <span className="text-muted-foreground">
                   {STATE_LABEL[ch.old as RuleState] ?? ch.old} → <span className="text-foreground">{STATE_LABEL[ch.new as RuleState] ?? ch.new}</span>
+                  {ch.expires_at && <> · Timed until {new Date(ch.expires_at).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}</>}
                 </span>
                 <span className="tabular min-w-0 w-full text-2xs text-subtle-foreground md:w-36 md:shrink-0 md:text-right">
                   {ch.by === "tmx" ? "tmx defaults · " : ""}

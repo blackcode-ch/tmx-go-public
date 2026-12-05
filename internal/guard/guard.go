@@ -130,6 +130,8 @@ type Settings struct {
 	// RuleStates: the owner's switch per rule (block | hold | allow); a missing rule has its
 	// default. Only the owner-gated rule route changes it; PUT /api/safety/guard keeps it.
 	RuleStates map[string]Outcome `json:"rule_states,omitempty"`
+	// TimedRules temporarily override a rule without changing its permanent state.
+	TimedRules map[string]TimedRuleState `json:"timed_rules,omitempty"`
 	// RuleLog: every switch change, newest last (at most RuleLogMax).
 	RuleLog []RuleChange `json:"rule_log,omitempty"`
 	// DefaultsVersion: the rule defaults this install has applied (and logged); see DefaultsVersion.
@@ -138,6 +140,12 @@ type Settings struct {
 	// later is allowed without a card, for the Rememberable rules only (the owner, 3 Nov 22:30:
 	// "the same thing never asks twice").
 	AllowedBefore []AllowedEntry `json:"allowed_before,omitempty"`
+}
+
+// TimedRuleState is a single guard override with an absolute expiry.
+type TimedRuleState struct {
+	State     Outcome `json:"state"`
+	ExpiresAt int64   `json:"expires_at"` // UTC Unix milliseconds
 }
 
 // AllowedEntry is one call the owner allowed.
@@ -236,11 +244,12 @@ func HadSwitch(version int, rule string) bool {
 
 // RuleChange is one flip of a rule's switch (or the defaults applied at an upgrade: By "tmx").
 type RuleChange struct {
-	Rule string  `json:"rule"`
-	Old  Outcome `json:"old"`
-	New  Outcome `json:"new"`
-	At   string  `json:"at"` // RFC 3339
-	By   string  `json:"by"` // "owner" | "tmx"
+	Rule      string  `json:"rule"`
+	Old       Outcome `json:"old"`
+	New       Outcome `json:"new"`
+	At        string  `json:"at"` // RFC 3339
+	By        string  `json:"by"` // "owner" | "tmx"
+	ExpiresAt int64   `json:"expires_at,omitempty"`
 }
 
 // LegacyMasterSwitch is the RuleChange.Rule of the one log entry written when an install that
@@ -253,13 +262,29 @@ const RuleLogMax = 200
 
 // Effective is the state of every switchable rule: the defaults with the owner's switches on top.
 func (s Settings) Effective() map[string]Outcome {
+	return s.EffectiveAt(time.Now())
+}
+
+// EffectiveAt falls back to permanent owner settings and defaults at expiry,
+// even when the daemon was stopped when the override expired.
+func (s Settings) EffectiveAt(now time.Time) map[string]Outcome {
 	m := DefaultStates()
 	for id, o := range s.RuleStates {
 		if r, ok := ruleByID[id]; ok && !r.Fixed && o.valid() {
 			m[id] = o
 		}
 	}
+	for id := range s.TimedRules {
+		if override, ok := s.ActiveTimedRule(id, now); ok {
+			m[id] = override.State
+		}
+	}
 	return m
+}
+
+func (s Settings) ActiveTimedRule(id string, now time.Time) (TimedRuleState, bool) {
+	override := s.TimedRules[id]
+	return override, TimedRuleAllowed(id) && override.State.valid() && override.ExpiresAt > now.UnixMilli()
 }
 
 // AlwaysAllow is one standing allow: a hold of rule Rule for exactly Command (the whole

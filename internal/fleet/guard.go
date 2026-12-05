@@ -61,6 +61,7 @@ func (f *Fleet) GuardSettings() guard.Settings {
 	s.LegacyEnabled, s.LegacyOffFor = nil, nil
 	s.AlwaysAllow = slices.Clone(s.AlwaysAllow)
 	s.RuleStates = maps.Clone(s.RuleStates)
+	s.TimedRules = maps.Clone(s.TimedRules)
 	s.RuleLog = slices.Clone(s.RuleLog)
 	return s
 }
@@ -722,6 +723,12 @@ func (f *Fleet) ruleStateOfLocked(rule string) guard.Outcome {
 // SetRuleState flips one rule's switch (owner only; the API has asked the owner gate). Fixed
 // rules have no switch. Every change is logged.
 func (f *Fleet) SetRuleState(c Caller, rule string, state guard.Outcome) (guard.Settings, error) {
+	return f.SetRuleStateFor(c, rule, state, 0)
+}
+
+// SetRuleStateFor saves an absolute expiry alongside the temporary setting.
+// A permanent write clears the temporary override for that rule.
+func (f *Fleet) SetRuleStateFor(c Caller, rule string, state guard.Outcome, duration time.Duration) (guard.Settings, error) {
 	if !c.Owner || c.Peer != "" || c.Companion || c.AgentID != "" {
 		return guard.Settings{}, errf(KindForbidden, "only the owner flips a guard rule")
 	}
@@ -732,22 +739,37 @@ func (f *Fleet) SetRuleState(c Caller, rule string, state guard.Outcome) (guard.
 	if !guard.ValidState(state) {
 		return guard.Settings{}, errf(KindInvalid, "state must be block, hold or allow")
 	}
+	if duration < 0 || (duration > 0 && !guard.TimedRuleAllowed(rule)) {
+		return guard.Settings{}, errf(KindInvalid, "this guard rule does not support that duration")
+	}
 	f.mu.Lock()
 	s := f.safetyLocked().settings
-	old := s.Effective()[rule]
-	if _, set := s.RuleStates[rule]; old == state && set {
+	now := time.Now()
+	old := s.EffectiveAt(now)[rule]
+	_, timed := s.TimedRules[rule]
+	if _, set := s.RuleStates[rule]; duration == 0 && old == state && set && !timed {
 		f.mu.Unlock()
 		return f.GuardSettings(), nil
 	}
-	// Also when the state is the default already: the entry in RuleStates is what makes the
-	// rule the owner's, so later defaults leave it alone. Only a real change is logged.
-	s.RuleStates = maps.Clone(s.RuleStates)
-	if s.RuleStates == nil {
-		s.RuleStates = map[string]guard.Outcome{}
+	s.TimedRules = maps.Clone(s.TimedRules)
+	var expiresAt int64
+	if duration > 0 {
+		expiresAt = now.Add(duration).UnixMilli()
+		if s.TimedRules == nil {
+			s.TimedRules = map[string]guard.TimedRuleState{}
+		}
+		s.TimedRules[rule] = guard.TimedRuleState{State: state, ExpiresAt: expiresAt}
+	} else {
+		delete(s.TimedRules, rule)
+		s.RuleStates = maps.Clone(s.RuleStates)
+		if s.RuleStates == nil {
+			s.RuleStates = map[string]guard.Outcome{}
+		}
+		// Pin even the current default so a later defaults release cannot change it.
+		s.RuleStates[rule] = state
 	}
-	s.RuleStates[rule] = state
-	if old != state {
-		s.RuleLog = appendRuleLog(s.RuleLog, guard.RuleChange{Rule: rule, Old: old, New: state, At: time.Now().UTC().Format(time.RFC3339), By: "owner"})
+	if old != state || timed || expiresAt != 0 {
+		s.RuleLog = appendRuleLog(s.RuleLog, guard.RuleChange{Rule: rule, Old: old, New: state, At: now.UTC().Format(time.RFC3339), By: "owner", ExpiresAt: expiresAt})
 	}
 	err := f.saveGuardLocked(s)
 	f.mu.Unlock()

@@ -3,6 +3,7 @@
 // meter, secrets by name, a parent. No real person, machine or account.
 import { ApiError } from "../transport";
 import type { Resource, ResourceList } from "../toolbox-format";
+import type { ToolboxLimitations } from "../toolbox-limitations";
 import { NOT_MINE } from "./resources";
 
 const MACHINE = "studio";
@@ -216,6 +217,19 @@ function build(now: number): Resource[] {
 export function mockToolbox(method: string, parts: string[], q: URLSearchParams, scenario: string): unknown {
   if (parts[0] !== "toolbox") return NOT_MINE;
   if (method !== "GET") throw new ApiError(405, "The resources are read only.");
+  if (parts[1] === "limitations" && parts[2] === "inventory") {
+    return {
+      owner_can_change: false,
+      limitations: [
+        { id: "arc-desktop-profile", name: "ARC Desktop tool access", state: "enforced", scope: "Installed MCP server selected in the seat profile.", owner_only: false },
+        { id: "arc-browser-profile", name: "ARC Browser tool access", state: "enforced", scope: "The seat's ARC MCP server selects the browser session.", owner_only: false },
+        { id: "whatsapp-agent-access", name: "WhatsApp chat access and sending", state: "enforced", scope: "The linked account's enabled chats and send permissions.", owner_only: true },
+        { id: "p2p-join", name: "Join another tmx over P2P", state: "hold", scope: "Head and lead agent join tools on this machine.", owner_only: true },
+        { id: "codex-managed-policy", name: "Codex managed launch policy", state: "enforced", scope: "Codex seats on this machine.", owner_only: false },
+        { id: "agent-keys", name: "Send keys to an agent terminal", state: "enforced", scope: "Local head and lead agent terminal input.", owner_only: true },
+      ],
+    } satisfies ToolboxLimitations;
+  }
   if (scenario === "resources-down") throw new ApiError(500, "the resources could not be read");
   const now = Date.now();
   const all = scenario === "resources-empty" ? [] : build(now);

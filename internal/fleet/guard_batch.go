@@ -30,6 +30,7 @@ func (f *Fleet) SetRuleStates(c Caller, states map[string]guard.Outcome) (guard.
 	s := f.safetyLocked().settings
 	cur := s.Effective()
 	next := maps.Clone(s.RuleStates)
+	timed := maps.Clone(s.TimedRules)
 	if next == nil {
 		next = map[string]guard.Outcome{}
 	}
@@ -38,11 +39,13 @@ func (f *Fleet) SetRuleStates(c Caller, states map[string]guard.Outcome) (guard.
 	pinned := 0
 	for _, id := range slices.Sorted(maps.Keys(states)) {
 		_, owners := s.RuleStates[id]
-		if cur[id] == states[id] && owners {
+		_, temporary := timed[id]
+		if cur[id] == states[id] && owners && !temporary {
 			continue
 		}
+		delete(timed, id)
 		next[id] = states[id]
-		if cur[id] == states[id] {
+		if cur[id] == states[id] && !temporary {
 			pinned++ // the state stays, the rule is the owner's from now on
 			continue
 		}
@@ -53,6 +56,7 @@ func (f *Fleet) SetRuleStates(c Caller, states map[string]guard.Outcome) (guard.
 		return f.GuardSettings(), nil
 	}
 	s.RuleStates = next
+	s.TimedRules = timed
 	s.RuleLog = appendRuleLog(s.RuleLog, changes...)
 	err := f.saveGuardLocked(s)
 	f.mu.Unlock()

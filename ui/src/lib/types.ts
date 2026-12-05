@@ -399,7 +399,7 @@ export interface GuardSettings {
    * (old "off" or "off for worker", new "always on"), written once when an install that had the
    * removed switch off was upgraded.
    */
-  rule_log?: { rule: string; old: RuleState | string; new: RuleState | string; at: string; by: "owner" | "tmx" }[];
+  rule_log?: { rule: string; old: RuleState | string; new: RuleState | string; at: string; by: "owner" | "tmx"; expires_at?: number }[];
   /** the owner's standing "Allow always" answers; changed only through allow_always and revoke */
   always_allow?: GuardAlwaysAllow[];
 }

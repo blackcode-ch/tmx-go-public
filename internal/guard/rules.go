@@ -234,3 +234,14 @@ func RuleByID(id string) (Rule, bool) {
 	r, ok := ruleByID[id]
 	return r, ok
 }
+
+// TimedRuleAllowed lists rules whose current enforcement reads the guard's
+// effective state and which the Resources inventory maps exactly.
+func TimedRuleAllowed(id string) bool {
+	switch id {
+	case RuleDesktop, RuleBrowser, RuleBrowserScript, RuleP2PInvite, RuleP2PJoin, RuleP2PInviteWA:
+		return true
+	default:
+		return false
+	}
+}

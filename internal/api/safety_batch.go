@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/blackcode-ch/tmx-go/internal/gate"
 	"github.com/blackcode-ch/tmx-go/internal/guard"
@@ -28,7 +29,9 @@ func (s *Server) putRuleStates(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "states: one entry per rule to change")
 		return
 	}
-	cur, owners := s.f.GuardStates(), s.f.GuardSettings().RuleStates
+	settings := s.f.GuardSettings()
+	now := time.Now()
+	cur, owners := settings.EffectiveAt(now), settings.RuleStates
 	changes := map[string]guard.Outcome{}
 	var said, kept []string
 	for _, id := range slices.Sorted(maps.Keys(req.States)) {
@@ -38,11 +41,12 @@ func (s *Server) putRuleStates(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_, his := owners[id]
+		_, temporary := settings.ActiveTimedRule(id, now)
 		switch {
 		case cur[id] != req.States[id]:
 			changes[id] = req.States[id]
 			said = append(said, fmt.Sprintf("“%s” to %s", rule.Name, req.States[id]))
-		case !his:
+		case !his || temporary:
 			// The state it has by default, chosen by the owner: recorded as his, so that later
 			// defaults leave the rule alone (as the single switch does).
 			changes[id] = req.States[id]

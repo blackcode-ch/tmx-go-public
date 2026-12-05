@@ -141,9 +141,11 @@ export const api = {
   getSafety: () => t().request<SafetyInfo>("GET", "/api/safety"),
   putGuard: (g: GuardSettings) => ownerAction((c) => t().request<GuardSettings>("PUT", withConfirmation("/api/safety/guard", c), g)),
   /** Flips one guard rule (block | hold | allow); always asks for a fresh proof (the PIN on a phone). */
-  putRuleState: (id: string, state: RuleState) =>
+  putRuleState: (id: string, state: RuleState, durationSeconds?: number) =>
     ownerAction((c) =>
-      t().request<{ guard: GuardSettings; rules: GuardRule[] }>("PUT", withConfirmation(`/api/safety/guard/rules/${enc(id)}`, c), { state }),
+      t().request<{ guard: GuardSettings; rules: GuardRule[] }>("PUT", withConfirmation(`/api/safety/guard/rules/${enc(id)}`, c), {
+        state, ...(durationSeconds ? { duration_seconds: durationSeconds } : {}),
+      }),
     ),
   /** Saves several rule switches together: ONE fresh proof covers the whole batch. */
   putRuleStates: (states: Record<string, RuleState>) =>

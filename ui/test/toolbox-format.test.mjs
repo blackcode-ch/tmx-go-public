@@ -3,6 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { LIMITATION_STATE_LABEL } from "../src/lib/toolbox-limitations.ts";
 import {
   countResources,
   countsLine,
@@ -147,10 +148,16 @@ test("the machine-load settings no longer share the name", () => {
   assert.ok(settings.includes('["resources", "Machine load"]') && !settings.includes('["resources", "Resources"'));
 });
 
-test("the page shows no value of a secret and writes nothing", () => {
+test("catalog reads stay read-only and limitation changes use owner confirmation", () => {
   const page = read("pages/resources.tsx");
   assert.ok(!/\b(POST|PUT|DELETE|PATCH)\b/.test(page), "read only");
   assert.ok(page.includes("secretText"), "secrets go through secretText (name + stored/missing)");
   const api = read("lib/toolbox.ts");
-  assert.deepEqual(api.match(/request<[^>]+>\("([A-Z]+)"/g), ['request<ResourceList>("GET"']);
+  assert.deepEqual(api.match(/request<[^>]+>\("([A-Z]+)"/g), ['request<ResourceList>("GET"', 'request<ToolboxLimitations>("GET"']);
+  assert.equal(LIMITATION_STATE_LABEL.enforced, "Enforced · switch not yet available");
+  const controls = read("components/resources/toolbox-limitations.tsx");
+  assert.match(controls, /view\.limitations\.map/);
+  assert.match(controls, /view\.owner_can_change && row\.switch/);
+  assert.match(controls, /api\.putRuleState\(control\.id, state, Number\(duration\)\)/);
+  assert.match(read("lib/api.ts"), /putRuleState: [\s\S]*?ownerAction[\s\S]*?duration_seconds: durationSeconds/);
 });

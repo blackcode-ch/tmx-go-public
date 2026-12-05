@@ -2,12 +2,78 @@ package api_test
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/blackcode-ch/tmx-go/internal/api/apitest"
 	tc "github.com/blackcode-ch/tmx-go/internal/client"
 	"github.com/blackcode-ch/tmx-go/internal/guard"
 )
+
+func TestToolboxLimitationsOwnerProofBindsDuration(t *testing.T) {
+	s := newPeerSetup(t)
+	owner := tc.New(s.url, s.d.OwnerToken)
+	agent := tc.New(s.url, s.d.AgentToken(t, "head"))
+	const inventory = "/api/toolbox/limitations/inventory"
+	type row struct {
+		ID        string `json:"id"`
+		State     string `json:"state"`
+		Scope     string `json:"scope"`
+		OwnerOnly bool   `json:"owner_only"`
+		Switch    *struct {
+			ID        string `json:"id"`
+			ExpiresAt int64  `json:"expires_at"`
+		} `json:"switch"`
+	}
+	var list struct {
+		OwnerCanChange bool  `json:"owner_can_change"`
+		Limitations    []row `json:"limitations"`
+	}
+	if st, _ := call(t, agent, "GET", inventory, nil, &list); st != 0 || list.OwnerCanChange {
+		t.Fatalf("agent read: %d, owner capability %t", st, list.OwnerCanChange)
+	}
+	rows := map[string]row{}
+	for _, r := range list.Limitations {
+		rows[r.ID] = r
+	}
+	for _, id := range []string{"arc-desktop-profile", "arc-browser-profile", "whatsapp-agent-access", "owner-mail-attribution", "p2p-attachment-access", "codex-managed-policy", "agent-keys"} {
+		if r := rows[id]; r.Scope == "" || r.State != "enforced" || r.Switch != nil {
+			t.Fatalf("unwired limitation %s: %+v", id, r)
+		}
+	}
+	const rule = guard.RuleP2PJoin
+	path := "/api/safety/guard/rules/" + rule
+	body := map[string]any{"state": guard.Block, "duration_seconds": 900}
+	if st, _ := call(t, agent, "PUT", path, body, nil); st != http.StatusForbidden {
+		t.Fatalf("agent timed switch: %d", st)
+	}
+	if st := peerDo(t, s.url, "PUT", path, "hosta", s.pair, nil, body, nil); st != http.StatusForbidden {
+		t.Fatalf("peer timed switch: %d", st)
+	}
+	if st, _ := call(t, owner, "PUT", "/api/safety/guard/rules/"+guard.RuleElevation, body, nil); st != http.StatusBadRequest {
+		t.Fatalf("unsupported timed switch: %d", st)
+	}
+	st, conf := call(t, owner, "PUT", path, body, nil)
+	if st != http.StatusPreconditionRequired || !strings.Contains(conf.Reason, "15m") {
+		t.Fatalf("consent does not name duration: %d %q", st, conf.Reason)
+	}
+	proven := confirmed(t, owner, conf)
+	if st, _ := call(t, proven, "PUT", path, map[string]any{"state": guard.Block, "duration_seconds": 3600}, nil); st != http.StatusPreconditionRequired {
+		t.Fatalf("proof passed for a different duration: %d", st)
+	}
+	if st, _ := call(t, proven, "PUT", path, body, nil); st != 0 {
+		t.Fatalf("owner timed switch: %d", st)
+	}
+	if st, _ := call(t, owner, "GET", inventory, nil, &list); st != 0 || !list.OwnerCanChange {
+		t.Fatalf("owner read: %d, owner capability %t", st, list.OwnerCanChange)
+	}
+	for _, r := range list.Limitations {
+		if r.ID == rule && r.OwnerOnly && r.State == "block" && r.Switch != nil && r.Switch.ID == rule && r.Switch.ExpiresAt > 0 {
+			return
+		}
+	}
+	t.Fatal("owner inventory did not report the effective state and expiry")
+}
 
 type ruleRow struct {
 	ID         string        `json:"id"`
