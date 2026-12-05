@@ -88,12 +88,19 @@ func fakeCodex() {
 			turnN++
 			input := params["input"].([]any)[0].(map[string]any)
 			text := input["text"].(string)
-			send(map[string]any{"id": id, "result": map[string]any{"turn": map[string]any{"id": fmt.Sprint(turnN), "status": "inProgress"}}})
+			ack := map[string]any{"id": id, "result": map[string]any{"turn": map[string]any{"id": fmt.Sprint(turnN), "status": "inProgress"}}}
+			if text != "result before turn acknowledgment" {
+				send(ack)
+			}
 			note("turn/started", map[string]any{"threadId": thread, "turn": map[string]any{"id": fmt.Sprint(turnN), "status": "inProgress"}})
 			if text != "without user item" {
 				item("completed", map[string]any{"type": "userMessage", "content": []any{input}})
 			}
 			switch {
+			case text == "result before turn acknowledgment":
+				msg("early result")
+				done("completed", "")
+				send(ack)
 			case text == "args":
 				b, _ := json.Marshal(map[string]any{"args": os.Args[1:], "token": os.Getenv("TMXG_AGENT_TOKEN"), "thread": os.Getenv("FAKE_THREAD_PARAMS")})
 				msg(string(b))

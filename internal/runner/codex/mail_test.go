@@ -57,6 +57,28 @@ func TestChatMailTimeoutAllowsLateNativeReceipt(t *testing.T) {
 	}
 }
 
+func TestChatMailSubmissionPrecedesResultWithLateTurnResponse(t *testing.T) {
+	p, r := start(t, runner.Spec{})
+	r.state(model.StateIdle)
+	if err := p.(runner.MailSender).SendMail("result before turn acknowledgment", []string{"mail"}); err != nil {
+		t.Fatal(err)
+	}
+	receipt := r.until("correlated submission before result and Idle", func(ev runner.Event) bool {
+		if (ev.Kind == runner.EvTimeline && ev.Entry.Kind == model.EntryResult) ||
+			(ev.Kind == runner.EvState && ev.State == model.StateIdle) {
+			t.Fatalf("turn completed before the mail receipt: %+v", ev)
+		}
+		return ev.Kind == runner.EvMailDelivery
+	})
+	if receipt.Delivery != "submitted" || !slices.Equal(receipt.MessageIDs, []string{"mail"}) {
+		t.Fatal(receipt)
+	}
+	if result := r.result(); result.Text != "early result" {
+		t.Fatal(result)
+	}
+	r.state(model.StateIdle)
+}
+
 func TestChatMailBindsEarlyUserItemToRequestTurn(t *testing.T) {
 	p := parser{
 		log: slog.Default(), nextID: func() string { return "request" },

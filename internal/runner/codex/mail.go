@@ -45,11 +45,15 @@ func (p *process) expireMail(mail *mailTurn) {
 	// A timeout records uncertainty. Keep listening for an exact positive
 	// receipt for this attempt until the turn resolves or a new one begins.
 	mail.unconfirmed = true
-	p.emit(runner.Event{Kind: runner.EvMailDelivery, MessageIDs: mail.ids, Delivery: "unconfirmed"})
+	var o out
+	o.emit(runner.Event{Kind: runner.EvMailDelivery, MessageIDs: mail.ids, Delivery: "unconfirmed"})
+	p.parser.releaseMailCompletion(&o, mail)
+	p.emitAll(o.events)
 }
 
 func (p *parser) mailResponse(o *out, id string, m wireMsg) {
-	if p.mail == nil || p.mail.requestID != id {
+	mail := p.mail
+	if mail == nil || mail.requestID != id {
 		return
 	}
 	var r struct {
@@ -57,11 +61,20 @@ func (p *parser) mailResponse(o *out, id string, m wireMsg) {
 	}
 	if m.Error != nil || json.Unmarshal(m.Result, &r) != nil || r.Turn.ID == "" {
 		p.finishMail(o, "unconfirmed")
+		p.releaseMailCompletion(o, mail)
 		return
 	}
-	p.mail.turnID = r.Turn.ID
-	p.mail.observeItems(r.Turn)
+	mail.turnID = r.Turn.ID
+	mail.observeItems(r.Turn)
 	p.resolveMail(o)
+	p.releaseMailCompletion(o, mail)
+}
+
+func (p *parser) releaseMailCompletion(o *out, mail *mailTurn) {
+	if mail.completed != nil {
+		p.turnCompleted(o, *mail.completed)
+		mail.completed = nil
+	}
 }
 
 func (m *mailTurn) observeItems(turn wireTurn) {
