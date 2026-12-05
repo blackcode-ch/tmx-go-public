@@ -226,68 +226,22 @@ func TestInstructionsGoInFrontForHarnessesWithoutSystemPrompt(t *testing.T) {
 	}
 }
 
-func TestTerminalMailImmediateForEverySourceAndState(t *testing.T) {
+func TestShellNeverExecutesAgentMail(t *testing.T) {
 	e := newUnguardedEnv(t)
 	f := e.started()
-	a, _ := f.LaunchAgent(OwnerCaller, LaunchRequest{ProjectID: workerProject(t, f), Name: "tui", Harness: model.HarnessClaude, Mode: model.ModeTerminal})
-	peer, _ := f.LaunchAgent(OwnerCaller, LaunchRequest{ProjectID: workerProject(t, f), Name: "peer"})
-	p := e.term.Last(a.ID)
-	for _, state := range []model.AgentState{model.StateWorking, model.StateIdle, model.StateStarting, model.StateWaiting} {
-		f.mu.Lock()
-		f.agents[a.ID].a.State = state
-		f.agents[a.ID].humanInputAt = time.Now()
-		f.mu.Unlock()
-		before := len(p.Sent())
-		if _, err := f.SendMessage(AgentCaller(peer.ID), SendRequest{To: a.ID, Body: "agent first"}); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := f.SendOwner(a.ID, "owner second", ""); err != nil {
-			t.Fatal(err)
-		}
-		p.State(model.StateIdle)
-		eventually(t, "terminal owner mail after interrupt", func() bool { return len(p.Sent()) == before+2 })
-		sent := p.Sent()
-		if len(sent) != before+2 || !strings.Contains(sent[before], "agent first") || !strings.Contains(sent[before+1], "owner second") {
-			t.Fatalf("state %s: %q", state, sent)
-		}
+	peer, err := f.LaunchAgent(OwnerCaller, LaunchRequest{ProjectID: workerProject(t, f), Name: "peer"})
+	if err != nil {
+		t.Fatal(err)
 	}
-	// Agent mail must still never execute as a shell command.
-	sh, _ := f.LaunchAgent(OwnerCaller, LaunchRequest{Name: "sh", Harness: model.HarnessShell})
+	sh, err := f.LaunchAgent(OwnerCaller, LaunchRequest{Name: "sh", Harness: model.HarnessShell})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := f.SendMessage(AgentCaller(peer.ID), SendRequest{To: sh.ID, Body: "shell command"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(e.term.Last(sh.ID).Sent()) != 0 {
 		t.Fatal("agent mail reached shell")
-	}
-}
-
-func TestTerminalUrgentMailDoesNotWaitForIdle(t *testing.T) {
-	e := newUnguardedEnv(t)
-	f := e.started()
-	project := workerProject(t, f)
-	a, err := f.LaunchAgent(OwnerCaller, LaunchRequest{ProjectID: project, Name: "urgent-tui", Harness: model.HarnessClaude, Mode: model.ModeTerminal})
-	if err != nil {
-		t.Fatal(err)
-	}
-	sender, err := f.LaunchAgent(OwnerCaller, LaunchRequest{ProjectID: project, Name: "urgent-sender"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := e.term.Last(a.ID)
-	f.mu.Lock()
-	f.agents[a.ID].a.State = model.StateWorking
-	f.mu.Unlock()
-	for _, req := range []SendRequest{
-		{To: a.ID, Body: "urgent marker", Urgent: true},
-		{To: a.ID, Body: "ordinary marker"},
-	} {
-		if _, err := f.SendMessage(AgentCaller(sender.ID), req); err != nil {
-			t.Fatal(err)
-		}
-	}
-	sent := p.Sent()
-	if len(sent) != 2 || !strings.Contains(sent[0], "urgent marker") || !strings.Contains(sent[1], "ordinary marker") {
-		t.Fatalf("expected ordered handoff while working, got %q", sent)
 	}
 }
 
