@@ -100,8 +100,8 @@ func (f *Fleet) LiveAgents() []model.Agent {
 	defer f.mu.Unlock()
 	out := make([]model.Agent, 0, len(f.agents))
 	for _, r := range f.agents {
-		if r.proc != nil && r.a.PID > 0 {
-			out = append(out, r.a)
+		if a := r.liveView(); r.proc != nil && a.PID > 0 {
+			out = append(out, a)
 		}
 	}
 	return out

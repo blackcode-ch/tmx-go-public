@@ -287,7 +287,19 @@ func TestReusedPIDDoesNotStopItsNewOwner(t *testing.T) {
 	pid := r.a.PID
 	r.pidStart++
 	r.mailHandoff = true
+	for _, state := range []model.AgentState{model.StateIdle, model.StateWaiting, model.StatePaused, model.StateWorking} {
+		r.a.State = state
+		if view := r.liveView(); view.PID != 0 || view.State != model.StateExited {
+			f.mu.Unlock()
+			t.Fatalf("dead seat still published as %s: %+v", state, view)
+		}
+	}
 	f.mu.Unlock()
+	for _, live := range f.LiveAgents() {
+		if live.ID == a.ID {
+			t.Fatal("dead generation remained in resource measurements")
+		}
+	}
 	got, err := f.StopAgent(OwnerCaller, a.ID)
 	if err != nil || got.State != model.StateStopped || got.Desired != "stopped" || !sysinfo.Alive(pid) {
 		t.Fatalf("reused PID was signalled or seat stuck: %+v %v", got, err)

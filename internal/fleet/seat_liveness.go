@@ -40,8 +40,14 @@ func (r *agentRec) deadPID() bool {
 
 func (r *agentRec) liveView() model.Agent {
 	a := r.a
-	if a.State == model.StateWorking && (r.proc == nil || r.deadPID()) {
-		a.State, a.PID = model.StateExited, 0
+	switch a.State {
+	case model.StateWorking, model.StateIdle, model.StateWaiting, model.StatePaused, model.StateStarting:
+		if (r.proc == nil && a.State == model.StateWorking) || r.deadPID() {
+			a.State, a.PID = model.StateExited, 0
+			if a.Desired == "stopped" {
+				a.State = model.StateStopped
+			}
+		}
 	}
 	return a
 }
