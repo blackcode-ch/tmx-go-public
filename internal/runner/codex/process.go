@@ -115,7 +115,7 @@ func (r chatRunner) Start(ctx context.Context, spec runner.Spec) (runner.Process
 	}
 	cmd.Stderr = p.stderr
 	p.parser = &parser{
-		log: p.log, nextID: p.nextID, resumeID: spec.SessionID, threadParams: threadParams(spec),
+		log: p.log, nextID: p.nextID, resumeID: spec.SessionID, requireResume: spec.RequireResume, threadParams: threadParams(spec),
 		pending: map[string]pendingReq{}, items: map[string]wireItem{},
 	}
 	p.parser.managedMCP = harness.CodexManagedServers(spec)

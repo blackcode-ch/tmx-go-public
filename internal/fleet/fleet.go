@@ -195,19 +195,21 @@ type agentRec struct {
 	codexLost bool
 	// procStarted: when this daemon started the process that runs now (ms; 0 = none, or one
 	// that was reattached). Mail claimed since then was written to that process and no other.
-	pidStart         int64
-	lastProgress     time.Time
-	lastUsage        map[sysinfo.Proc]sysinfo.Usage
-	stallHandled     bool
-	stallRestarted   bool
-	recoveryEvidence string
-	retiring         *seatRetirement
-	reapAttempts     int
-	procStarted      int64
-	waiting          int // pending permission approvals
-	terms            map[*TerminalSub]struct{}
-	humanInputAt     time.Time // the owner last typed into its terminal
-	retryMail        bool      // a delivery retry (after human typing) is scheduled
+	pidStart          int64
+	lastProgress      time.Time
+	lastUsage         map[sysinfo.Proc]sysinfo.Usage
+	stallHandled      bool
+	stallRestarted    bool
+	recoveryEvidence  string
+	recoverySession   string // native conversation pinned across recovery attempts
+	recoveryConfirmed bool
+	retiring          *seatRetirement
+	reapAttempts      int
+	procStarted       int64
+	waiting           int // pending permission approvals
+	terms             map[*TerminalSub]struct{}
+	humanInputAt      time.Time // the owner last typed into its terminal
+	retryMail         bool      // a delivery retry (after human typing) is scheduled
 	// instructionsDue: after a start on an earlier conversation, a harness that takes its
 	// instructions at launch (Claude, Codex) gets them again, with the project's CLAUDE.md
 	// pointer, in front of its next prompt or mail (harness.go resumedNoteLocked). And:
@@ -309,7 +311,12 @@ func New(opts Options) (*Fleet, error) {
 		// Fae workers only record a session after OpenCode creates it. Their TUI can
 		// have a resumable session before tmx has recorded a turn in its timeline.
 		confirmed := a.SessionID != "" && (talked || (a.Harness == model.HarnessOpenCode && a.Profile == model.FreeWorkerProfile))
-		f.agents[a.ID] = &agentRec{a: a, seq: seq, handoverState: a.State, sessionConfirmed: confirmed}
+		rec := &agentRec{a: a, seq: seq, handoverState: a.State, sessionConfirmed: confirmed}
+		if a.Desired == "running" && a.State == model.StateWorking && a.SessionID != "" {
+			rec.sessionConfirmed = true
+			rec.pinRecoverySession()
+		}
+		f.agents[a.ID] = rec
 	}
 	projects, err := f.st.ListProjects()
 	if err != nil {

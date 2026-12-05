@@ -87,6 +87,9 @@ func (f *Fleet) RestartAgentWith(c Caller, idOrName string, o RestartOptions) (m
 	f.mu.Lock()
 	if r := f.agents[id]; r != nil {
 		previous = r.proc
+		if !o.Fresh && r.a.State == model.StateWorking {
+			r.pinRecoverySession()
+		}
 		err = f.launchAdmissionLocked(r.a)
 	} else {
 		err = errf(KindNotFound, "no agent %q", id)
@@ -151,6 +154,7 @@ func (f *Fleet) freshenSessionLocked(id string) error {
 		return err
 	}
 	r.a = next
+	r.recoverySession = ""
 	r.sessionConfirmed = false
 	f.bus.Publish(model.BusEvent{Type: model.EvAgentUpdated, AgentID: next.ID, ProjectID: next.ProjectID, Data: next})
 	return nil
@@ -357,6 +361,7 @@ func (f *Fleet) startAgentOpts(id, prompt string, o startOpts) error {
 	case model.HarnessGemini, "agy", "antigravity":
 		spec.InitialPrompt = "[tmx instructions]\n" + spec.SystemPrompt + "\n\n" + prompt
 	}
+	r.recoveryConfirmed = false
 	r.starting, r.stopping = true, false
 	r.a.Desired, r.a.State, r.a.Error = "running", model.StateStarting, ""
 	r.updateActivity, r.updateIdleAt = time.Now(), time.Time{}
@@ -693,7 +698,7 @@ func (f *Fleet) specLocked(r *agentRec, ext extServers) (runner.Spec, error) {
 	env := []string{EnvURL + "=" + f.opts.URL, EnvAgent + "=" + a.ID, EnvToken + "=" + r.token}
 	spec := runner.Spec{
 		AgentID: a.ID, Name: a.Name, Harness: a.Harness, Mode: a.Mode, Model: a.Model,
-		Cwd: a.Cwd, Env: env,
+		Cwd: a.Cwd, Env: env, RequireResume: r.recoverySession != "" && r.recoverySession == a.SessionID,
 	}
 	if f.hostedLocked(a) {
 		spec.HostDir, spec.HostExe, spec.HostToken = f.hostDir(a.ID), f.opts.HostExecutable, r.token

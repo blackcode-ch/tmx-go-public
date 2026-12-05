@@ -50,7 +50,8 @@ type parser struct {
 	guardContext        *guard.Context
 	guardStates         func() map[string]string // nil = the strict built-in outcomes
 	resumeID            string                   // conversation to resume ("" = new)
-	threadParams        map[string]any           // thread/start (and resume) settings
+	requireResume       bool
+	threadParams        map[string]any // thread/start (and resume) settings
 	threadID            string
 	ready               bool
 
@@ -162,6 +163,11 @@ func (p *parser) response(o *out, m wireMsg) {
 		o.replies = append(o.replies, p.threadRequest())
 	case p.threadReqID:
 		if m.Error != nil {
+			if p.requireResume {
+				o.entry(model.TimelineEntry{Kind: model.EntryError, IsError: true, Text: fmt.Sprintf("codex could not resume conversation %s: %s", p.resumeID, m.Error.Message)})
+				o.close = true
+				return
+			}
 			if p.resumeID != "" {
 				o.entry(model.TimelineEntry{Kind: model.EntryError, IsError: true,
 					Text: fmt.Sprintf("codex could not resume conversation %s (%s); starting a new one", p.resumeID, m.Error.Message)})
@@ -175,6 +181,11 @@ func (p *parser) response(o *out, m wireMsg) {
 		}
 		var r wireThreadResult
 		_ = json.Unmarshal(m.Result, &r)
+		if p.requireResume && r.Thread.ID != p.resumeID {
+			o.entry(model.TimelineEntry{Kind: model.EntryError, IsError: true, Text: fmt.Sprintf("codex resumed conversation %q, expected %q", r.Thread.ID, p.resumeID)})
+			o.close = true
+			return
+		}
 		p.threadID, p.ready = r.Thread.ID, true
 		if p.threadID != "" {
 			o.emit(runner.Event{Kind: runner.EvSession, SessionID: p.threadID})

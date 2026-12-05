@@ -156,6 +156,7 @@ func (r blockedRunner) Start(ctx context.Context, s runner.Spec) (runner.Process
 	}
 	if s.SessionID != "" {
 		native := p.(*fake.Process)
+		native.Emit(runner.Event{Kind: runner.EvSession, SessionID: strings.TrimSpace(strings.TrimPrefix(line, "harness-ready "))})
 		native.Emit(runner.Event{Kind: runner.EvOutput, Output: []byte(line)})
 		native.State(model.StateIdle)
 	}

@@ -43,7 +43,7 @@ func conversationLost(err error) bool {
 // agent again. At most once per agent in the daemon's lifetime: a harness that says the same
 // about a brand-new conversation is broken in another way, and the usual limits apply.
 func (f *Fleet) freshAfterLostConversationLocked(r *agentRec, err error) bool {
-	if r.freshFallback || r.a.SessionID == "" || !conversationLost(err) {
+	if r.recoverySession != "" || r.freshFallback || r.a.SessionID == "" || !conversationLost(err) {
 		return false
 	}
 	r.freshFallback = true
@@ -94,6 +94,12 @@ func (f *Fleet) requeueUnconsumedMailLocked(r *agentRec) {
 		Text: what + " given to the start that failed went back to the queue and will be delivered again."})
 }
 
+func (r *agentRec) pinRecoverySession() {
+	if r.a.SessionID != "" && (r.sessionConfirmed || r.a.Harness == model.HarnessCodex) {
+		r.recoverySession = r.a.SessionID
+	}
+}
+
 // dropPhantomSessionLocked: before a real start (never a reattach), a Claude conversation that
 // was reported by its process but never written is not resumed. Claude names a conversation in
 // its first output, before any turn; if that process ended without one (it was not signed in
@@ -107,7 +113,7 @@ func (f *Fleet) requeueUnconsumedMailLocked(r *agentRec) {
 // ever answered keeps resuming; if that fails, the exit handler's one fresh start applies.
 func (f *Fleet) dropPhantomSessionLocked(r *agentRec) {
 	a := r.a
-	if !r.sessionConfirmed || a.SessionID == "" || (a.Harness != model.HarnessClaude && a.Harness != "") {
+	if r.recoverySession != "" || !r.sessionConfirmed || a.SessionID == "" || (a.Harness != model.HarnessClaude && a.Harness != "") {
 		return
 	}
 	root, err := f.claudeConfigDirLocked(a)

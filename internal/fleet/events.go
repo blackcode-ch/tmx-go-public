@@ -62,7 +62,7 @@ func (f *Fleet) handleEvent(r *agentRec, proc runner.Process, ev runner.Event) (
 			r.lastProgress = time.Now()
 		}
 	}
-	if r.recoveryEvidence != "" && (ev.Kind == runner.EvOutput || ev.Kind == runner.EvTimeline || ev.Kind == runner.EvProgress) {
+	if r.recoveryEvidence != "" && (r.recoverySession == "" || r.recoveryConfirmed) && (ev.Kind == runner.EvOutput || ev.Kind == runner.EvTimeline || ev.Kind == runner.EvProgress) {
 		proof := fmt.Sprintf("%s; replacement PID %d (start %d) on session %s reported %s", r.recoveryEvidence, r.a.PID, r.pidStart, r.a.SessionID, ev.Kind)
 		f.livenessAlertLocked(proof)
 		f.appendLocked(r, model.TimelineEntry{Kind: model.EntrySystem, Text: proof})
@@ -126,6 +126,9 @@ func (f *Fleet) handleEvent(r *agentRec, proc runner.Process, ev runner.Event) (
 	case runner.EvTimeline:
 		if ev.Entry != nil && ev.Entry.Kind == model.EntryResult {
 			r.stallRestarted = false
+			if r.recoveryConfirmed {
+				r.recoverySession = ""
+			}
 		}
 		// The fleet records user turns itself (with sender meta) when it sends them, so a
 		// runner's echo of the sent text would be a duplicate. What someone typed into the
@@ -152,6 +155,19 @@ func (f *Fleet) handleEvent(r *agentRec, proc runner.Process, ev runner.Event) (
 			f.cancelPermissionLocked(r, ev.Approval.ID)
 		}
 	case runner.EvSession:
+		if r.recoverySession != "" {
+			if ev.SessionID != r.recoverySession {
+				if !r.stopping {
+					r.stopping = true
+					r.a.Desired = "stopped"
+					f.livenessAlertLocked(fmt.Sprintf("%s recovery expected conversation %s, harness returned %s", r.a.Name, r.recoverySession, ev.SessionID))
+					done, pid, start := r.done, r.a.PID, r.pidStart
+					f.goTracked(func() { f.stopAndObserve(f.ctx, r, proc, done, pid, start) })
+				}
+				return false
+			}
+			r.recoveryConfirmed = true
+		}
 		if origin := r.accountOrigin; origin != nil && origin.resume && ev.SessionID != "" && ev.SessionID != origin.session {
 			if !origin.rejected {
 				origin.rejected = true
@@ -244,6 +260,9 @@ func (f *Fleet) handleExitLocked(r *agentRec, proc runner.Process, code int, err
 	}
 
 	if r.a.Desired == "running" && (!r.stopping || r.recoveryEvidence != "") {
+		if r.a.State == model.StateWorking && !conversationLost(err) {
+			r.pinRecoverySession()
+		}
 		r.recoveryEvidence = fmt.Sprintf("%s: previous PID %d (start %d) ended", r.a.Name, r.a.PID, r.pidStart)
 	}
 	r.proc = nil

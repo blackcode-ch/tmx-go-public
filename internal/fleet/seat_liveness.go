@@ -127,6 +127,7 @@ func (f *Fleet) checkSeatLiveness(now time.Time) {
 			action = "restart budget exhausted, stopping"
 			r.a.Desired = "stopped"
 		}
+		r.pinRecoverySession()
 		r.stallHandled, r.stallRestarted = true, true
 		evidence := fmt.Sprintf("%s stalled: harness %s PID %d (start %d), last progress %s; %s", r.a.Name, r.a.Harness, r.a.PID, r.pidStart, r.lastProgress.Format(time.RFC3339), action)
 		r.a.State, r.a.Error = model.StateError, evidence
@@ -165,6 +166,9 @@ func (f *Fleet) retireDeadLocked(r *agentRec) *seatRetirement {
 	retire := &seatRetirement{done: make(chan struct{})}
 	r.retiring = retire
 	r.reapAttempts++
+	if r.a.Desired == "running" {
+		r.pinRecoverySession()
+	}
 	old := r.proc
 	evidence := fmt.Errorf("%s harness PID %d (start %d) is gone", r.a.Name, r.a.PID, r.pidStart)
 	if r.stopping && r.a.Desired == "running" {
