@@ -5,10 +5,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/blackcode-ch/tmx-go/internal/runner/claude"
 )
 
 // Conversation is one saved conversation of a harness, as found on disk.
@@ -25,8 +26,6 @@ const (
 	headRecords      = 60
 	previewLen       = 160
 )
-
-var slugRx = regexp.MustCompile(`[^a-zA-Z0-9]`)
 
 // resolve returns dir absolute with symlinks resolved (/tmp → /private/tmp on macOS), as
 // the harnesses record it.
@@ -50,11 +49,7 @@ func ClaudeProjectDir(home, cwd string) string {
 // ClaudeProjectDirIn is ClaudeProjectDir for a claude whose state folder is root (its
 // CLAUDE_CONFIG_DIR, or ~/.claude).
 func ClaudeProjectDirIn(root, cwd string) string {
-	slug := slugRx.ReplaceAllString(resolve(cwd), "-")
-	if len(slug) > 200 {
-		slug = slug[:200]
-	}
-	return filepath.Join(root, "projects", slug)
+	return claude.ProjectDir(root, cwd)
 }
 
 // ClaudeTranscriptExists reports whether conversation id has a transcript for cwd (Claude

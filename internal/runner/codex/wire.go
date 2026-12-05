@@ -63,6 +63,7 @@ type wireTurn struct {
 	Status     string     `json:"status"` // completed | interrupted | failed | inProgress
 	Error      *wireTurnE `json:"error"`
 	DurationMS *float64   `json:"durationMs"`
+	Items      []wireItem `json:"items"`
 }
 
 type wireTurnE struct {
@@ -108,6 +109,18 @@ type wireItem struct {
 	} `json:"error"`
 
 	Query string `json:"query"` // webSearch
+}
+
+func (it wireItem) matchesUserText(text string) bool {
+	if it.Type != "userMessage" || it.ID == "" {
+		return false
+	}
+	parts, ok := it.Content.([]any)
+	if !ok || len(parts) != 1 {
+		return false
+	}
+	part, ok := parts[0].(map[string]any)
+	return ok && part["type"] == "text" && part["text"] == text
 }
 
 type wireErrorNote struct {

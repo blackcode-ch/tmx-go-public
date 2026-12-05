@@ -90,7 +90,9 @@ func fakeCodex() {
 			text := input["text"].(string)
 			send(map[string]any{"id": id, "result": map[string]any{"turn": map[string]any{"id": fmt.Sprint(turnN), "status": "inProgress"}}})
 			note("turn/started", map[string]any{"threadId": thread, "turn": map[string]any{"id": fmt.Sprint(turnN), "status": "inProgress"}})
-			item("started", map[string]any{"type": "userMessage"})
+			if text != "without user item" {
+				item("completed", map[string]any{"type": "userMessage", "content": []any{input}})
+			}
 			switch {
 			case text == "args":
 				b, _ := json.Marshal(map[string]any{"args": os.Args[1:], "token": os.Getenv("TMXG_AGENT_TOKEN"), "thread": os.Getenv("FAKE_THREAD_PARAMS")})

@@ -135,6 +135,9 @@ func (r chatRunner) newProcess(c pipes, spec runner.Spec, offset uint64) *proces
 		offset: offset,
 		asked:  map[string]runner.ApprovalRequest{},
 	}
+	if root := ConfigRoot(MergeEnv(BaseEnv(), spec.Env...)); root != "" {
+		p.transcripts = ProjectDir(root, spec.Cwd)
+	}
 	p.parser = newParser(p.nextID(), p.log)
 	return p
 }
@@ -252,10 +255,11 @@ func (p *process) saveHandover() {
 }
 
 type process struct {
-	c   pipes
-	in  bool       // stdin is open (guarded by wmu)
-	wmu sync.Mutex // serialises stdin writes
-	seq atomic.Int64
+	transcripts string // native transcript directory for this process
+	c           pipes
+	in          bool       // stdin is open (guarded by wmu)
+	wmu         sync.Mutex // serialises stdin writes
+	seq         atomic.Int64
 
 	mu       sync.Mutex // guards parser, emission order, offset and detached
 	parser   *parser
@@ -310,10 +314,34 @@ const tmxInterruptNotice = "Tiamatrix interrupted the previous turn. A running c
 
 // Send starts a user turn. Sending while a turn runs is allowed: claude queues it.
 func (p *process) Send(text string) error {
+	_, err := p.send(text, false)
+	return err
+}
+
+// SendMail confirms the exact new native user record before publishing submission.
+func (p *process) SendMail(text string, ids []string) error {
+	receipt, err := p.send(text, true)
+	if err != nil {
+		return err
+	}
+	stage := "unconfirmed"
+	if receipt.wait(p) {
+		stage = "submitted"
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return errors.New("claude: process exited while confirming mail")
+	}
+	p.emit(runner.Event{Kind: runner.EvMailDelivery, MessageIDs: ids, Delivery: stage})
+	return nil
+}
+
+func (p *process) send(text string, confirm bool) (inputReceipt, error) {
 	p.wmu.Lock()
 	defer p.wmu.Unlock()
 	if !p.in {
-		return errors.New("claude: input closed")
+		return inputReceipt{}, errors.New("claude: input closed")
 	}
 	p.mu.Lock()
 	p.parser.busy = true
@@ -330,13 +358,17 @@ func (p *process) Send(text string) error {
 	if interrupted {
 		text = "[tmx system notice] " + tmxInterruptNotice + "\n\n" + text
 	}
+	var receipt inputReceipt
+	if confirm {
+		receipt = newInputReceipt(p.transcripts, sid, text)
+	}
 	_, err := p.c.Write(userMessage(text, sid))
 	if err != nil && interrupted {
 		p.mu.Lock()
 		p.parser.tmxInterrupted = true
 		p.mu.Unlock()
 	}
-	return err
+	return receipt, err
 }
 
 func (p *process) Answer(requestID string, d runner.Decision) error {

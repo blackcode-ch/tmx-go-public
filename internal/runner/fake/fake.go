@@ -182,6 +182,15 @@ func (p *Process) Send(text string) error {
 	return nil
 }
 
+// SendMail models a harness that admits the mail directly into its transcript.
+func (p *Process) SendMail(text string, ids []string) error {
+	if err := p.Send(text); err != nil {
+		return err
+	}
+	p.Emit(runner.Event{Kind: runner.EvMailDelivery, MessageIDs: ids, Delivery: "submitted"})
+	return nil
+}
+
 func (p *Process) Write(b []byte, owner bool) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
