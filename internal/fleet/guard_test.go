@@ -30,6 +30,9 @@ func TestGuardHookAtLaunch(t *testing.T) {
 		t.Fatal(err)
 	}
 	var cfg struct {
+		Permissions struct {
+			AdditionalDirectories []string `json:"additionalDirectories"`
+		} `json:"permissions"`
 		Hooks map[string][]struct {
 			Matcher string `json:"matcher"`
 			Hooks   []struct {
@@ -40,6 +43,10 @@ func TestGuardHookAtLaunch(t *testing.T) {
 	}
 	if err := json.Unmarshal(b, &cfg); err != nil {
 		t.Fatal(err)
+	}
+	dirs := cfg.Permissions.AdditionalDirectories
+	if len(spec.AddDirs) != 0 || len(dirs) != 1 || dirs[0] != filepath.Join(f.opts.Paths.UploadsDir(), head.ID) {
+		t.Fatalf("expected only the seat uploads directory in managed settings, got %q; add-dir flags %q", dirs, spec.AddDirs)
 	}
 	pre := cfg.Hooks["PreToolUse"]
 	if len(pre) != 1 || pre[0].Matcher != guard.Matcher || len(pre[0].Hooks) != 1 ||

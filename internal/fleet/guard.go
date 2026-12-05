@@ -668,6 +668,11 @@ func (f *Fleet) guardSpecLocked(r *agentRec, spec *runner.Spec) error {
 		"hooks": []any{map[string]any{"type": "command", "command": HookCommand(f.opts.Executable),
 			"timeout": int(hookTimeout / time.Second)}},
 	}}}}
+	// The daemon owns these exact upload directories. Declare them in the
+	// managed permission file instead of Claude's session-only --add-dir prompt.
+	if len(spec.AddDirs) > 0 {
+		cfg["permissions"] = map[string]any{"additionalDirectories": spec.AddDirs}
+	}
 	// The owner, 3 Nov 13:54: no per-tool "allow once" prompts. With the guard hook installed, a
 	// Claude agent on the default mode ("auto") runs in bypass mode, like the Python fleet: the
 	// hook alone decides what reaches the owner (only machine-protection holds become cards).
@@ -690,6 +695,7 @@ func (f *Fleet) guardSpecLocked(r *agentRec, spec *runner.Spec) error {
 		return err
 	}
 	spec.SettingsPath = path
+	spec.AddDirs = nil
 	spec.Env = append(spec.Env, guard.EnvFolder+"="+a.Cwd, guard.EnvWorkspace+"="+f.opts.Workspace,
 		guard.EnvState+"="+f.opts.Paths.Home)
 	return nil
