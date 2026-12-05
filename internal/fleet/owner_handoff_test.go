@@ -125,6 +125,11 @@ func TestMixedSenderFIFOAcrossConcurrentHandoff(t *testing.T) {
 	}
 	f.handleEvent(f.agents[a.ID], p, runner.Event{Kind: runner.EvState, State: model.StateIdle})
 	f.tryDeliver(a.ID)
+	if sent := original.Sent()[before:]; len(sent) != 2 || !strings.Contains(sent[1], "owner middle") {
+		t.Fatalf("first Idle did not admit only the middle message: %q", sent)
+	}
+	f.handleEvent(f.agents[a.ID], p, runner.Event{Kind: runner.EvState, State: model.StateIdle})
+	f.tryDeliver(a.ID)
 	sent := original.Sent()[before:]
 	if len(sent) != 3 || !strings.Contains(sent[0], "agent oldest") || !strings.Contains(sent[1], "owner middle") || !strings.Contains(sent[2], "agent newest") {
 		t.Fatal(sent)

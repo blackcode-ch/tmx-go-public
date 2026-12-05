@@ -555,15 +555,26 @@ func TestPendingModeDoesNotHoldTerminalMailFromEitherSender(t *testing.T) {
 	f.agents[a.ID].a.PendingMode = model.ModeChat
 	f.mu.Unlock()
 	before := len(proc.Sent())
-	if _, err := f.SendMessage(AgentCaller(peer.ID), SendRequest{To: a.ID, Body: "agent during pending switch"}); err != nil {
-		t.Fatal(err)
+	agentMail, err := f.SendMessage(AgentCaller(peer.ID), SendRequest{To: a.ID, Body: "agent during pending switch"})
+	if err != nil || agentMail.State != model.MsgQueued {
+		t.Fatalf("agent mail during active turn: %+v %v", agentMail, err)
 	}
-	if _, err := f.SendOwner(a.ID, "owner during pending switch", ""); err != nil {
-		t.Fatal(err)
+	ownerMail, err := f.SendOwner(a.ID, "owner during pending switch", "")
+	if err != nil || ownerMail.State != model.MsgQueued {
+		t.Fatalf("owner mail during active turn: %+v %v", ownerMail, err)
 	}
-	sent := proc.Sent()[before:]
-	if len(sent) != 1 || !strings.Contains(sent[0], "agent during pending switch") || proc.Interrupts() != 0 {
-		t.Fatal(sent)
+	if len(proc.Sent()) != before || proc.Interrupts() != 0 {
+		t.Fatal("pending mail interacted with the active turn")
+	}
+	for i, want := range []string{"owner during pending switch", "agent during pending switch"} {
+		// Observe Idle before the asynchronous mode switch begins.
+		f.mu.Lock()
+		f.agents[a.ID].a.State = model.StateIdle
+		f.mu.Unlock()
+		f.tryDeliver(a.ID)
+		if sent := proc.Sent()[before:]; len(sent) != i+1 || !strings.Contains(sent[i], want) {
+			t.Fatal(sent)
+		}
 	}
 	f.mu.Lock()
 	pending := f.agents[a.ID].a.PendingMode
