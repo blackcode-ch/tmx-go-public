@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -22,8 +23,27 @@ import (
 
 func TestSeatFrozenHelper(t *testing.T) {
 	if os.Getenv("TMX_SEAT_TEST_CHILD") == "1" {
-		fmt.Fprintln(os.Stdout, "harness-ready")
-		_, _ = io.Copy(io.Discard, os.Stdin)
+		fmt.Fprintln(os.Stdout, "harness-ready "+os.Getenv("TMX_SEAT_TEST_SESSION"))
+		input := bufio.NewScanner(os.Stdin)
+		for input.Scan() {
+			var ids []string
+			if err := json.Unmarshal(input.Bytes(), &ids); err != nil {
+				os.Exit(2)
+			}
+			receipts, err := os.OpenFile(os.Getenv("TMX_SEAT_TEST_RECEIPTS"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+			if err != nil {
+				os.Exit(3)
+			}
+			for _, id := range ids {
+				if _, err = fmt.Fprintln(receipts, id); err != nil {
+					os.Exit(4)
+				}
+			}
+			if receipts.Close() != nil {
+				os.Exit(5)
+			}
+			fmt.Fprintln(os.Stdout, input.Text())
+		}
 		os.Exit(0)
 	}
 }
@@ -33,6 +53,30 @@ type blockedHarness struct {
 	child   *exec.Cmd
 	hung    chan struct{}
 	entered chan struct{}
+	input   io.WriteCloser
+	output  *bufio.Reader
+	mailMu  sync.Mutex
+}
+
+func (p *blockedHarness) SendMail(text string, ids []string) error {
+	p.mailMu.Lock()
+	defer p.mailMu.Unlock()
+	if err := p.Process.Send(text); err != nil {
+		return err
+	}
+	if err := json.NewEncoder(p.input).Encode(ids); err != nil {
+		return err
+	}
+	ack, err := p.output.ReadString('\n')
+	if err != nil {
+		return err
+	}
+	expected, _ := json.Marshal(ids)
+	if strings.TrimSpace(ack) != string(expected) {
+		return fmt.Errorf("unexpected harness acknowledgement %q", ack)
+	}
+	p.Process.(*fake.Process).Emit(runner.Event{Kind: runner.EvMailDelivery, MessageIDs: ids, Delivery: "submitted"})
+	return nil
 }
 
 func (p *blockedHarness) PID() int { return p.child.Process.Pid }
@@ -48,7 +92,8 @@ func (p *blockedHarness) Stop(ctx context.Context) error {
 
 type blockedRunner struct {
 	*fake.Runner
-	t *testing.T
+	t        *testing.T
+	receipts string
 }
 
 func (r blockedRunner) Start(ctx context.Context, s runner.Spec) (runner.Process, error) {
@@ -57,7 +102,7 @@ func (r blockedRunner) Start(ctx context.Context, s runner.Spec) (runner.Process
 		return p, err
 	}
 	child := exec.Command(os.Args[0], "-test.run=^TestSeatFrozenHelper$")
-	child.Env = append(os.Environ(), "TMX_SEAT_TEST_CHILD=1")
+	child.Env = append(os.Environ(), "TMX_SEAT_TEST_CHILD=1", "TMX_SEAT_TEST_RECEIPTS="+r.receipts, "TMX_SEAT_TEST_SESSION="+s.SessionID)
 	input, err := child.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -69,11 +114,17 @@ func (r blockedRunner) Start(ctx context.Context, s runner.Spec) (runner.Process
 	if err = child.Start(); err != nil {
 		return nil, err
 	}
-	line, err := bufio.NewReader(output).ReadString('\n')
+	reader := bufio.NewReader(output)
+	line, err := reader.ReadString('\n')
 	if err != nil {
 		_ = child.Process.Kill()
 		_ = child.Wait()
 		return nil, err
+	}
+	if strings.TrimSpace(line) != strings.TrimSpace("harness-ready "+s.SessionID) {
+		_ = child.Process.Kill()
+		_ = child.Wait()
+		return nil, fmt.Errorf("unexpected session greeting: %s", line)
 	}
 	if s.SessionID != "" {
 		native := p.(*fake.Process)
@@ -84,7 +135,7 @@ func (r blockedRunner) Start(ctx context.Context, s runner.Spec) (runner.Process
 	reaped := make(chan struct{})
 	go func() { _ = child.Wait(); close(reaped) }()
 	r.t.Cleanup(func() { input.Close(); _ = child.Process.Kill(); <-reaped; p.Stop(context.Background()) })
-	b := &blockedHarness{Process: p, child: child}
+	b := &blockedHarness{Process: p, child: child, input: input, output: reader}
 	if (s.Name == "wedged-restart" || s.Name == "wedged-frozen") && s.SessionID == "" {
 		b.entered = make(chan struct{})
 		b.hung = make(chan struct{})
@@ -108,7 +159,8 @@ func TestSeatWatchdogRealProcesses(t *testing.T) {
 	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
 	writeFile(t, filepath.Join(home, ".codex", "sessions", "2026", "11", "23", "rollout-2026-11-23T14-21-14-"+wedge.SessionID+".jsonl"), `{"type":"session_meta"}`+"\n")
 	e := newUnguardedEnv(t)
-	e.chatRunner = blockedRunner{e.chat, t}
+	receipts := filepath.Join(t.TempDir(), "native-delivery-ids")
+	e.chatRunner = blockedRunner{e.chat, t, receipts}
 	f := e.started()
 	f.mu.Lock()
 	f.opts.Watch = &config.WatchConfig{StallSeconds: map[string]int{"codex": 2}}
@@ -117,6 +169,7 @@ func TestSeatWatchdogRealProcesses(t *testing.T) {
 	e.chat.Last(head.ID).State(model.StateIdle)
 	started := time.Now()
 	daemonPID := os.Getpid()
+	queuedID := ""
 	seats := map[string]model.Agent{}
 	for _, kind := range []string{"dead", "frozen", "stopped", "restart"} {
 		a, err := f.LaunchAgent(OwnerCaller, LaunchRequest{ProjectID: workerProject(t, f), Name: "wedged-" + kind, Harness: wedge.Harness})
@@ -142,6 +195,7 @@ func TestSeatWatchdogRealProcesses(t *testing.T) {
 		f.mu.Unlock()
 		if kind == "dead" {
 			m, err := f.SendMessage(AgentCaller(head.ID), SendRequest{To: a.ID, Body: "queued-wedge-regression"})
+			queuedID = m.ID
 			if err != nil || m.ID == "" {
 				t.Fatalf("queue mail: %v", err)
 			}
@@ -187,6 +241,14 @@ func TestSeatWatchdogRealProcesses(t *testing.T) {
 					}
 				}
 			}
+			raw, err := os.ReadFile(receipts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ids := strings.Fields(string(raw))
+			if len(ids) != 1 || ids[0] != queuedID {
+				t.Fatalf("native harness received %v, want only %s", ids, queuedID)
+			}
 			if delivered != 1 {
 				t.Fatalf("queued message deliveries = %d, want one", delivered)
 			}
@@ -213,7 +275,8 @@ func TestSeatWatchdogRealProcesses(t *testing.T) {
 
 func TestReusedPIDDoesNotStopItsNewOwner(t *testing.T) {
 	e := newEnv(t)
-	e.chatRunner = blockedRunner{e.chat, t}
+	receipts := filepath.Join(t.TempDir(), "native-delivery-ids")
+	e.chatRunner = blockedRunner{e.chat, t, receipts}
 	f := e.started()
 	a := launch(t, f, "wedged-reused", "")
 	p := e.chat.Last(a.ID)
@@ -258,6 +321,9 @@ func TestWaitingSeatGetsFullProgressWindowAfterResume(t *testing.T) {
 }
 
 func TestSeatMeasuresSilentToolIO(t *testing.T) {
+	if !sysinfo.PerProcess {
+		t.Skip("this platform has no per-process usage counters")
+	}
 	pid := os.Getpid()
 	rows, err := sysinfo.Procs()
 	if err != nil {
