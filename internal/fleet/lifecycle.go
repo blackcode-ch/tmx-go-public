@@ -561,6 +561,15 @@ func (f *Fleet) stopAndObserve(ctx context.Context, r *agentRec, proc runner.Pro
 			f.mu.Unlock()
 		case <-force:
 			force = nil
+			f.mu.Lock()
+			if r.proc == proc && r.a.Desired == "running" {
+				evidence := fmt.Sprintf("%s: Stop exceeded %s on PID %d (start %d); forcing OS cleanup", r.a.Name, stopGrace, pid, start)
+				if r.recoveryEvidence == "" {
+					r.recoveryEvidence = evidence
+				}
+				f.livenessAlertLocked(evidence)
+			}
+			f.mu.Unlock()
 			if reap != nil {
 				if err := reap(); err != nil {
 					f.log.Warn("force-reap harness tree", "agent", id, "err", err)
@@ -570,11 +579,6 @@ func (f *Fleet) stopAndObserve(ctx context.Context, r *agentRec, proc runner.Pro
 					f.log.Warn("force-reap harness", "agent", id, "err", err)
 				}
 			}
-			f.mu.Lock()
-			if r.proc == proc && r.stallHandled {
-				f.livenessAlertLocked(fmt.Sprintf("%s: Stop exceeded %s on PID %d (start %d); forced OS cleanup", r.a.Name, stopGrace, pid, start))
-			}
-			f.mu.Unlock()
 		case <-deadline.C:
 			f.mu.Lock()
 			if r.proc == proc {
