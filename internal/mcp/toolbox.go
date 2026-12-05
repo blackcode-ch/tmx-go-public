@@ -23,12 +23,12 @@ type resourcesArgs struct {
 }
 
 type resourceArgs struct {
-	ID string `json:"id" jsonschema:"the resource's id, as resources lists it (e.g. agent-phone)"`
+	ID string `json:"id" jsonschema:"catalog number as a string (e.g. 5) or resource ID (e.g. agent-phone)"`
 }
 
 type resourceSetArgs struct {
-	ID    string         `json:"id" jsonschema:"existing or new resource ID"`
-	Patch map[string]any `json:"patch" jsonschema:"fields to change; for a new resource provide name, kind, summary, identity.who, rule.text and state; never include secrets"`
+	ID    string         `json:"id" jsonschema:"catalog number as a string or existing resource ID"`
+	Patch map[string]any `json:"patch" jsonschema:"declaration fields to change; catalog number is permanent; never include secrets"`
 }
 
 func (t *Tools) registerToolbox(s *sdk.Server) {
@@ -37,7 +37,7 @@ func (t *Tools) registerToolbox(s *sdk.Server) {
 		"Look here before you ask how to reach something. Read only; resource shows one in full."}, t.resources)
 	sdk.AddTool(s, &sdk.Tool{Name: "resource", Description: "One resource in full: what it is for, who holds it, each action with its route (a tool to call, " +
 		"the holder to mail, or none yet), the rule for using it, its state and health. Never a number, an address or a key."}, t.resource)
-	sdk.AddTool(s, &sdk.Tool{Name: "resource_set", Description: "Add or correct a declared Resources record. Owner, head or project lead only. " +
+	sdk.AddTool(s, &sdk.Tool{Name: "resource_set", Description: "Correct an existing declared Resources record by its permanent catalog number or ID. Owner, head or project lead only. " +
 		"Provide changed fields; other fields stay as they are. Nodes synchronize declared records, never numbers, addresses, tokens or live measurements."}, t.resourceSet)
 }
 
@@ -125,14 +125,18 @@ func formatResources(l toolbox.List) string {
 		return "No resources match."
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d resources, as %s sees them. id | name | state | held by. Use resource <id> for the actions and the rule.\n", len(l.Resources), l.Machine)
+	fmt.Fprintf(&b, "%d resources, as %s sees them. number and ID | name | state | held by. Use resource <number or ID> for the actions and the rule.\n", len(l.Resources), l.Machine)
 	kind := ""
 	for _, r := range l.Resources {
 		if r.Kind != kind {
 			kind = r.Kind
 			fmt.Fprintf(&b, "\n%s\n", strings.ToUpper(kind))
 		}
-		fmt.Fprintf(&b, "- %s | %s | %s | %s", r.ID, r.Name, stateLine(r), holderLine(r))
+		b.WriteString("- ")
+		if r.Number > 0 {
+			fmt.Fprintf(&b, "%d ", r.Number)
+		}
+		fmt.Fprintf(&b, "%s | %s | %s | %s", r.ID, r.Name, stateLine(r), holderLine(r))
 		if r.Meter != nil {
 			fmt.Fprintf(&b, " | %s: %s", r.Meter.Label, r.Meter.Text)
 		}
@@ -161,6 +165,9 @@ func formatResource(r toolbox.Resource) string {
 		if strings.TrimSpace(v) != "" {
 			fmt.Fprintf(&b, "%s: %s\n", label, v)
 		}
+	}
+	if r.Number > 0 {
+		fmt.Fprintf(&b, "%d ", r.Number)
 	}
 	fmt.Fprintf(&b, "%s (%s, %s)\n", r.Name, r.ID, r.Kind)
 	line("What it is for", r.Summary)

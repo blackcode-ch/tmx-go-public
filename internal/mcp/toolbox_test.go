@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -33,6 +34,35 @@ func TestResourceSetRequiresLocalManager(t *testing.T) {
 	}
 	if out := mustOK(t, worker, "resource", map[string]any{"id": "ai-accounts"}); !strings.Contains(out, "Updated catalog wording.") {
 		t.Fatalf("worker did not see lead edit: %s", out)
+	}
+}
+
+func TestResourceToolsUsePermanentNumber(t *testing.T) {
+	seed := toolboxtest.Install(t)
+	for i := range seed {
+		if seed[i].ID == "ai-accounts" {
+			seed[i].Number = 5
+		}
+	}
+	data, err := json.Marshal(seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := toolbox.SetSeed(data); err != nil {
+		t.Fatal(err)
+	}
+	d := apitest.New(t)
+	head := session(t, d, "head")
+	if out := mustOK(t, head, "resources", nil); !strings.Contains(out, "- 5 ai-accounts |") {
+		t.Fatalf("number missing from list: %s", out)
+	}
+	if out := mustOK(t, head, "resource", map[string]any{"id": "5"}); !strings.Contains(out, " (ai-accounts, account)") {
+		t.Fatalf("could not read resource 5: %s", out)
+	}
+	const summary = "Changed through its number."
+	edit := map[string]any{"id": "5", "patch": map[string]any{"summary": summary}}
+	if out := mustOK(t, head, "resource_set", edit); !strings.HasPrefix(out, "5 ") || !strings.Contains(out, summary) {
+		t.Fatalf("could not edit resource 5: %s", out)
 	}
 }
 

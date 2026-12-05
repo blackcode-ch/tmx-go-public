@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -129,6 +130,8 @@ func Validate(r Resource) error {
 	switch {
 	case !idRe.MatchString(r.ID):
 		return bad("the id must be 2-27 lowercase letters, digits and dashes")
+	case r.Number < 0:
+		return bad("the catalog number must be positive when assigned")
 	case strings.TrimSpace(r.Name) == "":
 		return bad("no name")
 	case !oneOf(r.Kind, Kinds...):
@@ -168,9 +171,10 @@ func Validate(r Resource) error {
 	return nil
 }
 
-// ValidateList checks every record, unique ids and that each parent exists.
+// ValidateList checks every record, unique IDs and numbers, and that each parent exists.
 func ValidateList(list []Resource) error {
 	ids := map[string]bool{}
+	numbers := map[int]string{}
 	for _, r := range list {
 		if err := Validate(r); err != nil {
 			return err
@@ -179,6 +183,18 @@ func ValidateList(list []Resource) error {
 			return fmt.Errorf("resource %q: listed twice", r.ID)
 		}
 		ids[r.ID] = true
+		if r.Number > 0 {
+			if other := numbers[r.Number]; other != "" {
+				return fmt.Errorf("resources %q and %q share catalog number %d", other, r.ID, r.Number)
+			}
+			numbers[r.Number] = r.ID
+		}
+	}
+	for number, id := range numbers {
+		alias := strconv.Itoa(number)
+		if id != alias && ids[alias] {
+			return fmt.Errorf("resource %q conflicts with the number of resource %q", alias, id)
+		}
 	}
 	for _, r := range list {
 		if r.Parent != "" && !ids[r.Parent] {
@@ -236,8 +252,20 @@ func Filter(list []Resource, kind, state string) []Resource {
 	return out
 }
 
-// Find returns the record with that id.
+// Find looks up a catalog ID or its canonical decimal number.
 func Find(list []Resource, id string) (Resource, bool) {
+	number, err := strconv.Atoi(id)
+	if err == nil && number > 0 && strconv.Itoa(number) == id {
+		for _, r := range list {
+			if r.Number == number {
+				return r, true
+			}
+		}
+	}
+	return findID(list, id)
+}
+
+func findID(list []Resource, id string) (Resource, bool) {
 	for _, r := range list {
 		if r.ID == id {
 			return r, true

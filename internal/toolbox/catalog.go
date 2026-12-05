@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/blackcode-ch/tmx-go/internal/config"
@@ -80,6 +81,9 @@ func cloneDeclared(r Resource) Resource {
 
 func cleanOverlay(row Overlay) (Overlay, error) {
 	row.Resource = cloneDeclared(row.Resource)
+	if row.Resource.Number != 0 {
+		return Overlay{}, errors.New("catalog numbers are assigned only by the fleet seed")
+	}
 	if row.Revision == 0 || row.Revision == math.MaxUint64 {
 		return Overlay{}, errors.New("invalid resources revision")
 	}
@@ -110,6 +114,7 @@ func (c *Catalog) Effective() []Resource {
 		seen[r.ID] = true
 		if row, ok := c.rows[r.ID]; ok {
 			list[i] = cloneDeclared(row.Resource)
+			list[i].Number = r.Number
 		}
 	}
 	for _, row := range sortedOverlay(c.rows) {
@@ -129,29 +134,39 @@ func sortedOverlay(rows map[string]Overlay) []Overlay {
 	return order
 }
 
-// Patch applies known record fields to an existing declaration. A complete
-// valid declaration creates a new one. The route ID and live fields are not
-// editable. Validation errors wrap ErrInvalidPatch.
+// Patch updates an existing declaration by ID or catalog number. Creating a
+// declaration requires a coordinated fleet allocation. Validation errors wrap
+// ErrInvalidPatch.
 func (c *Catalog) Patch(id string, patch json.RawMessage) (Resource, error) {
 	var changes map[string]json.RawMessage
 	if err := json.Unmarshal(patch, &changes); err != nil || len(changes) == 0 {
 		return Resource{}, fmt.Errorf("%w: expected a nonempty object", ErrInvalidPatch)
 	}
-	for _, key := range []string{"id", "source", "health", "meter"} {
-		if _, ok := changes[key]; ok {
+	for key := range changes {
+		switch strings.ToLower(key) {
+		case "number":
+			return Resource{}, fmt.Errorf("%w: the catalog number is permanent and cannot be edited", ErrInvalidPatch)
+		case "id", "source", "health", "meter":
 			return Resource{}, fmt.Errorf("%w: the %s field cannot be edited", ErrInvalidPatch, key)
 		}
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	seed := Seed()
+	base, declared := Find(seed, id)
+	if declared {
+		id = base.ID
+	}
 	current, exists := c.rows[id]
-	base, _ := Find(seed, id)
+	if !declared && !exists {
+		return Resource{}, fmt.Errorf("%w: new resources require coordinated catalog number allocation", ErrInvalidPatch)
+	}
+	number := base.Number
 	if exists {
 		base = current.Resource
 	}
 	resource := cloneDeclared(base)
-	resource.ID = id
+	resource.Number = 0
 	dec := json.NewDecoder(bytes.NewReader(patch))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&resource); err != nil {
@@ -173,12 +188,16 @@ func (c *Catalog) Patch(id string, patch json.RawMessage) (Resource, error) {
 		return Resource{}, fmt.Errorf("%w: %s", ErrInvalidPatch, err)
 	}
 	if exists && compareResources(next.Resource, current.Resource) == 0 {
-		return cloneDeclared(current.Resource), nil
+		resource = cloneDeclared(current.Resource)
+		resource.Number = number
+		return resource, nil
 	}
 	if err := c.saveChanges(map[string]Overlay{id: next}); err != nil {
 		return Resource{}, err
 	}
-	return cloneDeclared(next.Resource), nil
+	resource = cloneDeclared(next.Resource)
+	resource.Number = number
+	return resource, nil
 }
 
 func (c *Catalog) checkParent(r Resource, seed []Resource) error {
@@ -192,7 +211,7 @@ func (c *Catalog) checkParent(r Resource, seed []Resource) error {
 			id = row.Resource.Parent
 			continue
 		}
-		if parent, ok := Find(seed, id); ok {
+		if parent, ok := findID(seed, id); ok {
 			id = parent.Parent
 			continue
 		}
