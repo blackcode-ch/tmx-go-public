@@ -1,6 +1,8 @@
 package fleet
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -8,6 +10,34 @@ import (
 
 	"github.com/blackcode-ch/tmx-go/internal/model"
 )
+
+func TestCodexTerminalLongMailUsesCompleteFramedFile(t *testing.T) {
+	f := newUnguardedEnv(t).started()
+	a := model.Agent{ID: model.NewID(), Harness: model.HarnessCodex, Mode: model.ModeTerminal}
+	id := model.NewID()
+	long := "[tmx instructions]\nResume note\n[message from owner] " + strings.Repeat("Exact body.\n", 400)
+	prompt, err := f.terminalMailInput(a, id, long)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(f.opts.Paths.UploadsDir(), a.ID, fmt.Sprintf("terminal-mail-%x.md", sha256.Sum256([]byte(id))))
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != long {
+		t.Fatalf("framed mail file differs or could not be read: %v", err)
+	}
+	if len(prompt) > 512 || !strings.Contains(prompt, filepath.Base(path)) {
+		t.Fatalf("expected short file reference, got %q", prompt)
+	}
+	for _, input := range []string{"Short first message", strings.Repeat("a", 2048)} {
+		if got, err := f.terminalMailInput(a, id, input); err != nil || got != input {
+			t.Fatalf("inline delivery changed: %v", err)
+		}
+	}
+	a.Mode = model.ModeChat
+	if got, err := f.terminalMailInput(a, id, long); err != nil || got != long {
+		t.Fatalf("chat delivery changed: %v", err)
+	}
+}
 
 func TestResumedCodexTerminalReadsInstructionsFromFile(t *testing.T) {
 	e := newUnguardedEnv(t)

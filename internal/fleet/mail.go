@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/blackcode-ch/tmx-go/internal/config"
 	"github.com/blackcode-ch/tmx-go/internal/model"
 	"github.com/blackcode-ch/tmx-go/internal/peertext"
 	"github.com/blackcode-ch/tmx-go/internal/runner"
@@ -345,7 +348,13 @@ func (f *Fleet) deliverOwner(m model.Message) {
 		r.a.State = model.StateWorking
 	}
 	f.saveAgentLocked(r)
+	agent := r.a
 	f.mu.Unlock()
+	text, err = f.terminalMailInput(agent, m.ID, text)
+	if err != nil {
+		f.mailUnconfirmed(r, msgs, err)
+		return
+	}
 	if ij, ok := proc.(runner.Interjector); ok && interject {
 		if err := ij.Interject(text, []string{m.ID}); err != nil {
 			f.mailUnconfirmed(r, msgs, err)
@@ -508,10 +517,33 @@ func (f *Fleet) tryDeliver(id string) {
 	if r.sessionConfirmed { // a new conversation got them with its first prompt
 		head = f.instructionsLocked(r)
 	}
+	agent := r.a
 	f.mu.Unlock()
-	if err := f.sendMail(proc, head+topic+strings.Join(parts, "\n\n"), msgs); err != nil {
+	text, err := f.terminalMailInput(agent, msgs[0].ID, head+topic+strings.Join(parts, "\n\n"))
+	if err == nil {
+		err = f.sendMail(proc, text, msgs)
+	}
+	if err != nil {
 		f.mailUnconfirmed(r, msgs, err)
 	}
+}
+
+// Long pastes can stay folded in Codex's composer even after Enter. Use a
+// short prompt pointing to the complete, already framed input in seat uploads.
+func (f *Fleet) terminalMailInput(agent model.Agent, id, text string) (string, error) {
+	const inlineLimit = 2048
+	if agent.Mode != model.ModeTerminal || agent.Harness != model.HarnessCodex || len(text) <= inlineLimit {
+		return text, nil
+	}
+	dir := filepath.Join(f.opts.Paths.UploadsDir(), agent.ID)
+	path := filepath.Join(dir, fmt.Sprintf("terminal-mail-%x.md", sha256.Sum256([]byte(id))))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", fmt.Errorf("create Codex terminal mail directory: %w", err)
+	}
+	if err := config.WriteFileAtomic(path, []byte(text), 0o600); err != nil {
+		return "", fmt.Errorf("write Codex terminal mail: %w", err)
+	}
+	return fmt.Sprintf("[tmx mail] Read %q for the complete incoming input, including its sender framing and any resume instructions.", path), nil
 }
 
 func priorityMail(m model.Message) bool {
