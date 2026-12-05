@@ -1,12 +1,36 @@
 package fleet
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/blackcode-ch/tmx-go/internal/model"
 )
+
+func TestResumedCodexTerminalReadsInstructionsFromFile(t *testing.T) {
+	e := newUnguardedEnv(t)
+	f := e.started()
+	a, err := f.LaunchAgent(OwnerCaller, LaunchRequest{
+		ProjectID: workerProject(t, f), Name: "resume-codex", Harness: model.HarnessCodex,
+		Mode: model.ModeTerminal, Brief: "A specific standing brief.",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	note := f.resumedNoteLocked(a)
+	f.mu.Unlock()
+	path := filepath.Join(f.opts.Paths.UploadsDir(), a.ID, "resumed-instructions.md")
+	data, err := os.ReadFile(path)
+	if err != nil || !strings.Contains(string(data), "A specific standing brief.") {
+		t.Fatalf("resume instructions missing: %v", err)
+	}
+	if len(note) > 512 || !strings.Contains(note, filepath.Base(path)) || strings.Contains(note, "A specific standing brief.") {
+		t.Fatalf("expected short instruction reference, got %q", note)
+	}
+}
 
 // An agent started again on its earlier conversation is told, with the first message after
 // that start, its whole instructions as they are now (who it is, its project, its brief, tmx's

@@ -1,6 +1,7 @@
 package fleet
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -206,6 +207,20 @@ func (f *Fleet) instructionsLocked(r *agentRec) string {
 // does not know who it is, whom it answers to and what it may do costs more.
 func (f *Fleet) resumedNoteLocked(a model.Agent) string {
 	text := f.systemPromptLocked(a)
+	if a.Harness == model.HarnessCodex && a.Mode == model.ModeTerminal {
+		// Keep the first terminal paste short. Codex can fold a long
+		// re-instruction preamble and leave it in the composer after Enter.
+		dir := filepath.Join(f.opts.Paths.UploadsDir(), a.ID)
+		path := filepath.Join(dir, "resumed-instructions.md")
+		err := os.MkdirAll(dir, 0o700)
+		if err == nil {
+			err = config.WriteFileAtomic(path, []byte(text), 0o600)
+		}
+		if err == nil {
+			return fmt.Sprintf("[tmx instructions: resumed conversation] Read your current instructions in %q before acting on the message below.\n\n", path)
+		}
+		f.log.Warn("could not write Codex terminal resume instructions", "agent", a.ID, "err", err)
+	}
 	if a.Harness == model.HarnessClaude || a.Harness == "" {
 		if p := projectMemoryFor(a.Cwd).prompt(); p != "" {
 			text += "\n" + p
