@@ -290,6 +290,11 @@ func Classify(lines []string, p *Patterns, quiet time.Duration) (result Detectio
 		p = &Patterns{}
 	}
 	tail := lines
+	// ConPTY pads the frame below short startup dialogs. Budget the menu
+	// scan against rendered rows rather than unused terminal height.
+	for len(tail) > 0 && strings.TrimSpace(tail[len(tail)-1]) == "" {
+		tail = tail[:len(tail)-1]
+	}
 	if len(tail) > 40 {
 		tail = tail[len(tail)-40:]
 	}

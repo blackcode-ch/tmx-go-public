@@ -1,6 +1,7 @@
 package term
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -15,7 +16,7 @@ func TestManagedCodexStartupOnlyOpensRestricted(t *testing.T) {
 	p.w.spec.AgentMachine = true
 	p.w.spec.CodexGuardHome = "managed"
 	p.w.ready = false
-	p.w.scr.Write([]byte("\x1b[2J\x1b[HFolder access\r\n› 1. Open restricted\r\n  2. Trust and continue"))
+	p.w.scr.Write([]byte("\x1b[2J\x1b[HFolder access\r\n› 1. Open restricted\r\n  2. Back to Agent Command Center"))
 	d := p.w.classify()
 	if d.State != screen.Trust {
 		t.Fatalf("expected a trust menu, got %+v", d)
@@ -26,6 +27,12 @@ func TestManagedCodexStartupOnlyOpensRestricted(t *testing.T) {
 	p.w.ready = true
 	if _, ok := p.w.gateFor(d); ok {
 		t.Fatal("answered a trust prompt after startup")
+	}
+	frame := "  Folder access\n  C:\\Users\\agents\\workspace\n\n  Config, hooks, and exec policies from untrusted folders stay disabled.\n\n› 1. Open restricted\n  2. Back to Agent Command Center\n\n  enter continue · esc back" + strings.Repeat("\n", 40)
+	d = screen.Classify(strings.Split(frame, "\n"), p.w.info.Patterns, 0)
+	p.w.ready = false
+	if choice, ok := p.w.gateFor(d); !ok || choice != "Open restricted" {
+		t.Fatalf("padded native folder frame did not open restricted: %+v", d)
 	}
 }
 
