@@ -34,9 +34,9 @@ func (s *Store) MessageByRetry(from, key string) (model.Message, error) {
 
 func (s *Store) SetMessageReceipt(id, receipt string, at int64) error {
 	_, err := s.db.Exec(`UPDATE messages SET receipt=?, receipt_at=?,
- state=CASE WHEN state='read' THEN state WHEN ? IN ('submitted','accepted','read') THEN 'delivered' WHEN ? IN ('dispatching','menu_wait','unconfirmed','stalled') THEN 'sending' ELSE state END,
- delivered_at=CASE WHEN state='read' THEN delivered_at WHEN ? IN ('submitted','accepted') THEN CASE WHEN delivered_at>0 THEN delivered_at ELSE ? END WHEN ? IN ('dispatching','menu_wait','unconfirmed','stalled') THEN 0 ELSE delivered_at END
- WHERE id=?`, receipt, at, receipt, receipt, receipt, at, receipt, id)
+ state=CASE WHEN state='read' THEN state WHEN ?='submitted' THEN 'delivered' WHEN ? IN ('accepted','dispatching','menu_wait','unconfirmed','stalled') THEN 'sending' ELSE state END,
+ delivered_at=CASE WHEN state='read' THEN delivered_at WHEN ?='submitted' THEN CASE WHEN delivered_at>0 THEN delivered_at ELSE ? END WHEN ? IN ('accepted','dispatching','menu_wait','unconfirmed','stalled') THEN 0 ELSE delivered_at END
+ WHERE id=? AND (receipt NOT IN ('submitted','read') OR ? IN ('submitted','read'))`, receipt, at, receipt, receipt, receipt, at, receipt, id, receipt)
 	return err
 }
 

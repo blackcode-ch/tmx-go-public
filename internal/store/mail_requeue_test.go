@@ -44,7 +44,10 @@ func TestRequeueUnconsumedMail(t *testing.T) {
 	put("other-agent", "a2", 7)  // another recipient
 	put("still-queued", "a1", 8) // never claimed
 	claim(50, "accepted", "before")
-	claim(120, "read", "read")
+	claim(120, "submitted", "read")
+	if err := s.SetMessageReceipt("read", "read", 121); err != nil {
+		t.Fatal(err)
+	}
 	claim(130, "dispatching", "dispatching")
 	claim(140, "accepted", "accepted")
 	claim(150, "unconfirmed", "unconfirmed")
@@ -62,13 +65,13 @@ func TestRequeueUnconsumedMail(t *testing.T) {
 		state   model.MessageState
 		receipt string
 	}{
-		"before":       {model.MsgDelivered, "accepted"},
+		"before":       {model.MsgSending, "accepted"},
 		"read":         {model.MsgDelivered, "read"},
 		"dispatching":  {model.MsgQueued, "queued"},
 		"accepted":     {model.MsgQueued, "queued"},
 		"unconfirmed":  {model.MsgQueued, "queued"},
-		"task":         {model.MsgDelivered, "accepted"},
-		"other-agent":  {model.MsgDelivered, "accepted"},
+		"task":         {model.MsgSending, "accepted"},
+		"other-agent":  {model.MsgSending, "accepted"},
 		"still-queued": {model.MsgQueued, "queued"},
 	} {
 		m, err := s.GetMessage(id)

@@ -112,7 +112,7 @@ func TestClaimMailIsSendingUntilSubmittedReceipt(t *testing.T) {
 	if err := s.ClaimMail([]string{"m"}, 11); err == nil {
 		t.Fatal("sending message was claimed twice")
 	}
-	for _, receipt := range []string{"menu_wait", "dispatching", "unconfirmed", "stalled"} {
+	for _, receipt := range []string{"menu_wait", "dispatching", "unconfirmed", "stalled", "accepted"} {
 		if err := s.SetMessageReceipt("m", receipt, 12); err != nil {
 			t.Fatal(err)
 		}
@@ -126,6 +126,13 @@ func TestClaimMailIsSendingUntilSubmittedReceipt(t *testing.T) {
 	}
 	m, _ = s.GetMessage("m")
 	if m.State != model.MsgDelivered || m.DeliveredAt != 20 {
+		t.Fatal(m)
+	}
+	if err := s.SetMessageReceipt("m", "accepted", 25); err != nil {
+		t.Fatal(err)
+	}
+	m, _ = s.GetMessage("m")
+	if m.State != model.MsgDelivered || m.Receipt != "submitted" || m.DeliveredAt != 20 {
 		t.Fatal(m)
 	}
 	if err := s.SetMessageReceipt("m", "read", 30); err != nil {
